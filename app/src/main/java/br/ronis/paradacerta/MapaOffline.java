@@ -38,17 +38,21 @@ final class MapaOffline {
             conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
-            conn.setRequestProperty("User-Agent", "ParadaCerta/0.4 (Android; app pessoal de viagem longa)");
+            conn.setRequestProperty("User-Agent", "ParadaCerta/0.12 (Android; app pessoal de viagem longa)");
             if (conn.getResponseCode() != 200) return false;
             File f = arquivoTile(ctx, z, x, y);
             f.getParentFile().mkdirs();
+            // temporário + rename: tile parcial não conta como baixado
+            File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
             try (InputStream in = conn.getInputStream();
-                 FileOutputStream out = new FileOutputStream(f)) {
+                 FileOutputStream out = new FileOutputStream(tmp)) {
                 byte[] buf = new byte[8192];
                 int n;
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
             }
-            return f.length() > 0;
+            if (tmp.length() < 100) { tmp.delete(); return false; }
+            if (!tmp.renameTo(f)) { tmp.delete(); return f.length() >= 100; }
+            return true;
         } catch (Exception e) {
             return false;
         } finally {
@@ -72,7 +76,11 @@ final class MapaOffline {
      * passa/previsualiza — baixar a rota inteira em zoom de rua seriam
      * milhares de tiles, contra a política de uso do OpenStreetMap.
      */
+    private static final java.util.concurrent.atomic.AtomicBoolean BAIXANDO_OFFLINE =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+
     static void baixarMapaDaRota(Context ctx, double[][] pontos, Progresso cb) {
+        if (!BAIXANDO_OFFLINE.compareAndSet(false, true)) return; // já baixando
         ExecutorService rede = Executors.newFixedThreadPool(4);
         Handler ui = new Handler(Looper.getMainLooper());
         rede.execute(() -> {
@@ -100,12 +108,15 @@ final class MapaOffline {
                 int z = Integer.parseInt(partes[0]);
                 int x = Integer.parseInt(partes[1]);
                 int y = Integer.parseInt(partes[2]);
-                if (arquivoTile(ctx, z, x, y).exists() || baixarTile(ctx, z, x, y)) baixados++;
+                File existente = arquivoTile(ctx, z, x, y);
+                if ((existente.exists() && existente.length() >= 100)
+                        || baixarTile(ctx, z, x, y)) baixados++;
                 feitos++;
                 final int f = feitos;
                 if (f % 10 == 0 || f == total) ui.post(() -> cb.progresso(f, total));
             }
             final int b = baixados;
+            BAIXANDO_OFFLINE.set(false);
             ui.post(() -> cb.terminou(b, total));
             rede.shutdown();
         });

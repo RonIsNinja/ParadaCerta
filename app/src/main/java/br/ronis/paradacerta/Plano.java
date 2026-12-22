@@ -76,12 +76,12 @@ final class Plano {
          */
         boolean generica() {
             if (!paradaSugerida) return false;
-            if (real) return false;
-            String n = nome == null ? "" : nome.toLowerCase(Locale.US);
-            String sv = servicos == null ? "" : servicos.toLowerCase(Locale.US);
-            return !buscada
-                || n.contains("parada sugerida") || n.startsWith("parada no km")
-                || sv.contains("estimado") || sv.contains("não confirmado");
+            String n = nome == null ? "" : nome.toLowerCase(Locale.US).trim();
+            // sem lugar real confirmado nunca exibe, buscada ou não (v0.12);
+            // real mas sem nome/cidade ("Parada no km X") também não
+            if (!real) return true;
+            return n.isEmpty() || n.contains("parada sugerida")
+                || n.startsWith("parada no km");
         }
         /** Só parada com lugar real aparece no mapa, na lista e no aviso. */
         boolean exibivel() { return paradaSugerida && real && !generica(); }
@@ -132,7 +132,9 @@ final class Plano {
             for (Ponto ponto : paradas) {
                 if (!ponto.paradaSugerida) continue;
                 sugeridas++;
-                if (ponto.generica()) return true;
+                // buscada e sem lugar: escondida com aviso, sem loop de
+                // recálculo a cada abertura; botão manual continua (v0.12)
+                if (ponto.generica() && !ponto.buscada) return true;
             }
             return sugeridas < alvos;
         }
@@ -251,6 +253,13 @@ final class Plano {
                 }
                 if (!r.vazia()) { cache = r; return r; }
             } catch (Exception ignorado) { }
+            // arquivo existia mas está corrompido/vazio: NÃO ressuscita a
+            // rota padrão de 426 km (v0.12); preserva nomes das prefs
+            RotaAtual vazia = new RotaAtual();
+            vazia.origemNome = p.getString("origemNome", "Minha posição");
+            vazia.destinoNome = p.getString("destinoNome", "");
+            cache = vazia;
+            return cache;
         }
         cache = rotaPadrao();
         return cache;
@@ -311,9 +320,12 @@ final class Plano {
                 man.put(o);
             }
             j.put("manobras", man);
-            try (FileWriter w = new FileWriter(new File(ctx.getFilesDir(), "rota-atual.json"))) {
-                w.write(j.toString());
+            File destino = new File(ctx.getFilesDir(), "rota-atual.json");
+            File tmp = new File(ctx.getFilesDir(), "rota-atual.json.tmp");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                out.write(j.toString().getBytes(StandardCharsets.UTF_8));
             }
+            if (!tmp.renameTo(destino)) { tmp.delete(); }
         } catch (Exception ignorado) { }
     }
 
@@ -392,7 +404,7 @@ final class Plano {
                 // só grava se a busca realmente respondeu: pelo menos uma
                 // parada com lugar real ou cidade do trecho nomeada
                 for (Ponto ponto : novas) {
-                    if (ponto.paradaSugerida && !ponto.generica()) { ok = true; break; }
+                    if (ponto.paradaSugerida && ponto.buscada) { ok = true; break; }
                 }
                 if (ok) {
                     rota.paradas = novas;

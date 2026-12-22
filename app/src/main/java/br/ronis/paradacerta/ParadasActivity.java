@@ -15,7 +15,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
-import java.io.FileWriter;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -136,16 +135,20 @@ public class ParadasActivity extends Activity {
                 : "⚠️ Paradas sem lugar confirmado. "
                     + "Recalcule com internet."));
         }
+        boolean semLugar = false;
         for (Plano.Ponto p : rota.paradas) {
             if (p.paradaSugerida && !p.exibivel()) {
-                // buscada e sem lugar mapeado: referência honesta da
-                // cidade do trecho, sem fingir que é uma parada
-                if (!p.generica() && p.buscada) {
-                    paradasBox.addView(cartaoSemLugar(rota, p));
-                }
-                continue; // genérica/estimada: nunca exibir
+                if (p.buscada) semLugar = true;
+                continue; // genérica/sem lugar: nunca exibir como pausa
             }
             paradasBox.addView(cartaoPonto(rota, p));
+        }
+        if (semLugar && !precisa) {
+            paradasBox.addView(cartaoAviso(
+                "⚠️ Não achei posto/restaurante mapeado perto de algum "
+                + "trecho — pare numa cidade próxima. Toque em recalcular "
+                + "para tentar de novo com internet."));
+            btnRecalcularParadas.setVisibility(View.VISIBLE);
         }
     }
 
@@ -164,19 +167,6 @@ public class ParadasActivity extends Activity {
     LinearLayout cartaoAviso(String texto) {
         LinearLayout card = cartaoBase();
         card.addView(Ui.txt(this, texto, 15, false, Ui.TEXTO));
-        return card;
-    }
-
-    /** Pausa buscada sem posto/restaurante mapeado: cidade, sem fingir parada. */
-    LinearLayout cartaoSemLugar(Plano.RotaAtual rota, Plano.Ponto p) {
-        LinearLayout card = cartaoBase();
-        card.addView(Ui.txt(this,
-            "⏸ Pausa por volta do km " + Math.round(p.km) + " · " + p.nome,
-            17, true, Ui.TEXTO));
-        card.addView(Ui.txt(this,
-            "após ~" + Plano.formatarDuracao(p.km / rota.velMedia())
-                + " dirigindo\n" + p.servicos,
-            15, false, Ui.TEXTO));
         return card;
     }
 
@@ -213,28 +203,32 @@ public class ParadasActivity extends Activity {
 
     void baixarOffline() {
         try {
-            StringBuilder json = new StringBuilder();
             Plano.RotaAtual rota = Plano.rotaAtual(this);
             if (rota.vazia()) {
                 Toast.makeText(this, "Escolha um destino no Mapa primeiro.",
                     Toast.LENGTH_LONG).show();
                 return;
             }
-            json.append("{\"origem\":\"").append(rota.origemNome)
-                .append("\",\"destino\":\"").append(rota.destinoNome)
-                .append("\",\"distanciaKm\":").append(Math.round(rota.distanciaKm))
-                .append(",\"baixadoEm\":\"")
-                .append(new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date()))
-                .append("\",\"pontos\":[");
-            for (int i = 0; i < rota.paradas.size(); i++) {
-                if (i > 0) json.append(",");
-                json.append("{\"nome\":\"").append(rota.paradas.get(i).nome)
-                    .append("\",\"km\":").append(Math.round(rota.paradas.get(i).km)).append("}");
+            org.json.JSONObject json = new org.json.JSONObject();
+            json.put("origem", rota.origemNome);
+            json.put("destino", rota.destinoNome);
+            json.put("distanciaKm", Math.round(rota.distanciaKm));
+            json.put("baixadoEm", new SimpleDateFormat(
+                "yyyy-MM-dd HH:mm", Locale.US).format(new Date()));
+            org.json.JSONArray pontos = new org.json.JSONArray();
+            for (Plano.Ponto p : rota.paradas) {
+                if (p.paradaSugerida && !p.exibivel()) continue;
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("nome", p.nome);
+                o.put("km", Math.round(p.km));
+                pontos.put(o);
             }
-            json.append("]}");
+            json.put("pontos", pontos);
             File f = new File(getFilesDir(), "rota-offline.json");
-            try (FileWriter w = new FileWriter(f)) { w.write(json.toString()); }
-            prefs.edit().putBoolean("offline", true).apply();
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                out.write(json.toString().getBytes(
+                    java.nio.charset.StandardCharsets.UTF_8));
+            }
             progressoTxt.setText("⬇️ Baixando o mapa da rota para offline…");
             MapaOffline.baixarMapaDaRota(this, rota.pontos, new MapaOffline.Progresso() {
                 public void progresso(int feitos, int total) {
@@ -242,10 +236,14 @@ public class ParadasActivity extends Activity {
                         + " de " + total + " pedaços do mapa…");
                 }
                 public void terminou(int baixados, int total) {
+                    if (isFinishing() || isDestroyed()) return;
                     progressoTxt.setText("");
                     Toast.makeText(ParadasActivity.this,
-                        "Mapa offline pronto: " + baixados + "/" + total,
-                        Toast.LENGTH_SHORT).show();
+                        baixados >= total
+                            ? "Mapa offline pronto: " + baixados + "/" + total
+                            : "Mapa offline incompleto: " + baixados + "/"
+                                + total + " — tente de novo com internet.",
+                        Toast.LENGTH_LONG).show();
                 }
             });
         } catch (Exception e) {

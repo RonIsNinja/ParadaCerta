@@ -144,7 +144,7 @@ public class BuscaActivity extends Activity {
                 geracaoBusca++;
                 int minha = geracaoBusca;
                 String termo = c.toString().trim();
-                if (termo.length() < 4) {
+                if (termo.length() < 3) {
                     if (termo.isEmpty()) mostrarRecentes();
                     return;
                 }
@@ -194,8 +194,16 @@ public class BuscaActivity extends Activity {
         return card;
     }
 
+    @Override protected void onDestroy() {
+        geracaoBusca++;
+        ui.removeCallbacksAndMessages(null);
+        rede.shutdownNow();
+        super.onDestroy();
+    }
+
     void buscar() {
         String termo = busca.getText().toString().trim();
+        final int minhaGeracao = ++geracaoBusca;
         if (termo.length() < 3) {
             status.setText("Digite pelo menos 3 letras.");
             return;
@@ -212,9 +220,19 @@ public class BuscaActivity extends Activity {
                     ui.post(() -> android.widget.Toast.makeText(this, aviso,
                         android.widget.Toast.LENGTH_SHORT).show());
                 }
-                ui.post(() -> mostrar(lugares));
-            } catch (Rede.Erro e) {
-                ui.post(() -> status.setText("⚠️ " + e.getMessage()));
+                ui.post(() -> {
+                    if (minhaGeracao != geracaoBusca
+                            || isFinishing() || isDestroyed()) return;
+                    mostrar(lugares);
+                });
+            } catch (Exception e) {
+                ui.post(() -> {
+                    if (minhaGeracao != geracaoBusca
+                            || isFinishing() || isDestroyed()) return;
+                    status.setText("⚠️ " + (e instanceof Rede.Erro
+                        ? e.getMessage()
+                        : "Erro inesperado na busca. Tente de novo."));
+                });
             }
         });
     }

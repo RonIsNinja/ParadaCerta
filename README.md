@@ -1,4 +1,4 @@
-# ParadaCerta v0.11 — partida e destino retos no topo
+# ParadaCerta v0.12 — auditoria: areia nunca recomendada, sem parada fantasma
 
 Nascido da ida Horizonte → Novo Oriente (20/12/2026): o Waze travou,
 recalculou sozinho e não sugeriu parada. O ParadaCerta faz o contrário:
@@ -11,6 +11,112 @@ Uber tanto com o nome de PACE, que são as siglas, quanto com o nome
 planta automotiva do Ceará"*. O nome novo ainda não consta no
 OpenStreetMap (só a Produção Troller, no mesmo polo) — então o app
 ganhou uma base local de lugares conhecidos.
+
+## O que mudou na v0.12
+
+Versão de **correção**, saída de uma auditoria completa do código contra
+este README. Nenhuma funcionalidade nova; o que já era regra agora é
+garantia de verdade:
+
+- **🛣️ Areia nunca é a recomendada havendo pavimentada.** Antes a
+  penalidade era finita (atalho curto de areia podia vencer) e a lista
+  era cortada em 4 **antes** de validar a superfície (a pavimentada
+  podia nem entrar). Agora todas as candidatas são validadas antes de
+  deduplicar/cortar, a deduplicação fica com a mais segura e a ordem é
+  por classe: pavimentada verificada → superfície não verificada → com
+  terra/areia. Trecho sem registro de superfície no mapa **não** vira
+  "✅ sem terra/areia": vira "⚠️ superfície não verificada" (a reserva
+  Overpass, que só acha terra conhecida, também não prova asfalto).
+  Ao iniciar, terra acima de 50 m, encaixe fora do mapa e superfície
+  não verificada (havendo alternativa verificada) pedem decisão —
+  inclusive no caminho "manter rota guardada".
+- **🛑 Parada sem lugar confirmado nunca aparece.** O cartão "⏸ Pausa
+  por volta do km X" saiu do Plano e candidato real sem nome não vira
+  "Parada no km X" exibível: fica aviso honesto + botão de recalcular,
+  sem recálculo automático em loop a cada abertura.
+- **🔀 Sem corrida entre cálculos.** Escolher destino novo durante um
+  cálculo não é mais descartado nem mistura barra nova com rota velha;
+  resultado antigo é ignorado, e paradas da rota antiga não salvam por
+  cima da nova. Erro inesperado não trava mais a tela em "Calculando…"
+  (vale também para a busca, cujo resultado velho não sobrescreve o
+  termo novo).
+- **📍 Posição honesta.** Última posição do GPS só vale se recente
+  (<2 min) e razoável; "Minha posição" sem GPS aguarda em vez de usar
+  a origem da rota guardada; arquivo de rota corrompido não ressuscita
+  a rota padrão Horizonte→Novo Oriente. Localização aproximada conta
+  como GPS degradado, não como ausência.
+- **🔋 Ciclo de vida.** GPS, relógio da viagem e executores desligam ao
+  fechar a tela; diálogos de retorno conferem se a tela ainda existe.
+  Progresso na rota ganhou histerese (não pula em ida/volta nem rua
+  paralela), base para a futura voz. Botão Retomar só em viagem;
+  toast de posto uma vez por rota/nível, sem repetir a cada km;
+  margem da instrução ajusta no PiP.
+- **🗺️ Tiles sem travar nem estourar memória.** Cache em memória com
+  teto (LRU 120), leitura de disco fora do desenho, download em arquivo
+  temporário com rename (tile parcial não conta como baixado),
+  offline sem downloads concorrentes, JSON offline escapado e sem
+  paradas genéricas, e aviso honesto quando o offline fica incompleto.
+- **⛽ Tanque/foto.** Ajustes recarrega os valores salvos ao voltar
+  (não reverte nível atualizado no Mapa); a foto do painel agora
+  **aparece** no diálogo de confirmação (miniatura da câmera) e
+  cancelar a foto no início volta à pergunta do tanque. Continua sem
+  leitura automática — nunca afirma o que não leu.
+- **🔒 Privacidade.** Backup do app desligado (chave TomTom, favoritos
+  e rota não vão para backup; em troca, trocar de aparelho não restaura
+  os dados), campo da chave como senha e permissão de rede não usada
+  removida. Salvar a rota é atômico e em UTF-8.
+- **🔎 Busca enquanto digita** dispara com 3 letras e a base local casa
+  prefixo ("planta autom", "pac") sem casar cidade genérica
+  ("Horizonte"/"Ceará" continuam sendo a cidade). Manutenção
+  transitória: ver o plano TomTom abaixo.
+
+## Plano TomTom (direção do Ronis, ainda NÃO executado)
+
+O Ronis decidiu: **sem mapeamento local de lugares** (a base
+`LugaresConhecidos`/PACE não deveria existir), OpenStreetMap considerado
+limitado/desatualizado, migração definitiva para **TomTom**, e o usuário
+final **não** cria a própria chave. Arquitetura: chave do Ronis num
+**proxy backend** (Vercel conectado é o candidato), app chama o proxy,
+chave **nunca** embutida no APK nem no GitHub. Nesta versão nada disso
+foi executado; a base local e o OSM continuam para não regredir busca,
+rota e paradas que hoje funcionam.
+
+Onde cada fonte é usada hoje e o que viraria:
+
+| Uso hoje | Fonte atual | TomTom via proxy |
+|---|---|---|
+| Busca de endereço/lugar | TomTom com chave do usuário + Nominatim + base local | Search/Places (fuzzy, POI, categoria, typeahead) |
+| Rota e alternativas | TomTom (chave do usuário) + OSRM + Valhalla | Routing com traffic, avoid unpaved/toll/ferry |
+| Manobras | OSRM steps / TomTom guidance / Valhalla | Guidance do Routing |
+| Tiles do mapa | tile.openstreetmap.org + cache/offline | Map Display tiles (política de cache própria) |
+| Paradas reais e posto | Overpass + Nominatim | Places/categoria ao longo da rota (along-route) |
+| Validação de superfície/areia | Valhalla trace_attributes + Overpass | **Perde-se**: TomTom não expõe superfície trecho a trecho; compensar com avoid=unpavedRoads + seções da rota e aviso honesto |
+| Offline | tiles OSM zooms 8–11/13 + rota salva | Rota/paradas salvas continuam; tiles offline dependem da licença TomTom — pode ficar só online com cache |
+
+**Busca esperta, sem tampa-buracos** (direção do Ronis): nada de remendo
+caso a caso nem base local. O desenho é principiado: (1) entendimento
+genérico da consulta — normalização, siglas/acrônimos, sinônimos de
+categoria (planta/fábrica/indústria), parsing de cidade/UF; (2) várias
+estratégias em paralelo via proxy (fuzzy, POI, categoria, typeahead)
+com fusão, deduplicação e reranqueamento por score, distância,
+cobertura de tokens, categoria e similaridade de acrônimo; (3)
+resultado incerto marcado "≈ aproximado", nunca afirmado; (4) dado
+errado/faltando se corrige **na fonte** (reportar o POI à TomTom), não
+compensando no app.
+
+**Teste real já feito com a chave do Ronis** (busca fuzzy perto de
+Horizonte): "PACE Horizonte" e "Pace" acham o POI "Pace", Rodovia
+BR-116, Horizonte, com score alto. Mas "planta automotiva do Ceará",
+"Polo Automotivo do Ceará", "fábrica da Troller Horizonte" e "Produção
+Troller" **não** acham — o nome por extenso não é alias na base da
+TomTom. A API nova Orbis (`maps/orbis/places/search`) também não acha
+"planta automotiva do Ceará", "PAC" também não traz a PACE, e
+nearbySearch em 20 km devolve os 100 POIs mais próximos sem a PACE
+entrar. Ou seja: busca esperta melhora o geral, mas o alias por extenso
+da PACE só se resolve de verdade com correção na base da TomTom ou
+similaridade de acrônimo sobre candidatos próximos/categoria
+industrial — **validar antes de prometer**. Remover a base local só
+depois que a busca via proxy passar nesses casos sem regressão.
 
 ## O que mudou na v0.11
 
@@ -256,7 +362,7 @@ achou *"planta automotiva do Ceará"*.
   atualização e foto do painel. Sem resumo da rota.
 
 ## Como instalar no Motorola
-1. Baixe `ParadaCerta-v11.apk`. Instala por cima da v0.10.
+1. Baixe `ParadaCerta-v12.apk`. Instala por cima da v0.11.
 2. Toque no arquivo; se o Android avisar fonte desconhecida:
    **Configurações → Permitir desta fonte** e volte. Toque em **Instalar**.
 3. Aceite a localização. Toque em **Destino** e busque um
@@ -314,5 +420,5 @@ Desktop Head Unit.
   (Nominatim/Overpass), rota do OSRM público, atribuição © OpenStreetMap.
 - Build manual sem Gradle: `../app/build.sh` (aapt2 + javac + d8 +
   zipalign + apksigner), JDK 17 e Android SDK 34 em `../tools/`.
-- Pacote `br.ronis.paradacerta`, versão 0.11 (versionCode 11),
+- Pacote `br.ronis.paradacerta`, versão 0.12 (versionCode 12),
   minSdk 26, targetSdk 34. Permissões: internet e localização.

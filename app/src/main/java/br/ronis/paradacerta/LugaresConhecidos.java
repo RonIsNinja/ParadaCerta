@@ -181,6 +181,24 @@ final class LugaresConhecidos {
             }
         }
 
+        // 3b) prefixo enquanto digita ("plant", "planta autom", "pac"):
+        // cada termo da consulta é começo de um termo de um mesmo alias,
+        // com pelo menos um termo distintivo/prefixo de distintivo
+        for (List<String> alias : aliasesTermos) {
+            boolean casa = true, distintivo = false;
+            for (String tc : termosConsulta) {
+                boolean achou = false;
+                for (String ta : alias) {
+                    if (ta.startsWith(tc) && tc.length() >= 3) {
+                        achou = true;
+                        if (distintivo(ta)) distintivo = true;
+                    }
+                }
+                if (!achou) { casa = false; break; }
+            }
+            if (casa && distintivo) return 840;
+        }
+
         // 4) ordem trocada / palavras espalhadas entre nome, detalhe e
         //    aliases ("ceara planta automotiva", "troller br 116"):
         //    todos os termos da consulta constam do lugar

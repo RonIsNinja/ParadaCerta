@@ -72,6 +72,8 @@ public class CarroActivity extends Activity {
         tomtomKey = campo(prefs.getString("tomtomKey", ""));
         tomtomKey.setHint("Chave TomTom");
         tomtomKey.setSingleLine(true);
+        tomtomKey.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+            | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         coluna.addView(tomtomKey);
         coluna.addView(espaco(16));
 
@@ -154,6 +156,15 @@ public class CarroActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         atualizarFavoritos();
+        // recarrega do salvo: tela antiga não reverte tanque atualizado
+        // no Mapa ao sair (onPause salva o formulário) — v0.12
+        if (nivel != null) {
+            nivel.setProgress(Plano.nivelTanque(prefs));
+            atualizaNivel();
+        }
+        if (consumo != null) consumo.setText(prefs.getString("consumo", "12"));
+        if (tanque != null) tanque.setText(prefs.getString("tanque", "44"));
+        if (tomtomKey != null) tomtomKey.setText(prefs.getString("tomtomKey", ""));
     }
 
     TextView botaoFavorito(LinearLayout coluna, String qual, String rotulo) {
@@ -203,7 +214,8 @@ public class CarroActivity extends Activity {
         String[] opcoes = {"Cheio (100%)", "3/4 (75%)", "Metade (50%)",
             "1/4 (25%)", "Reserva (10%)"};
         int[] valores = {100, 75, 50, 25, 10};
-        new android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder dialogo =
+            new android.app.AlertDialog.Builder(this)
             .setTitle("⛽ Confira o marcador")
             .setMessage("Não li o painel automaticamente. "
                 + "Olhando a foto, como está o tanque?")
@@ -214,8 +226,16 @@ public class CarroActivity extends Activity {
                 Toast.makeText(this, "Tanque atualizado: " + valores[qual] + "%",
                     Toast.LENGTH_SHORT).show();
             })
-            .setNegativeButton("Cancelar", null)
-            .show();
+            .setNegativeButton("Cancelar", null);
+        if (dados != null && dados.getExtras() != null
+                && dados.getExtras().get("data") instanceof android.graphics.Bitmap) {
+            android.widget.ImageView foto = new android.widget.ImageView(this);
+            foto.setImageBitmap((android.graphics.Bitmap) dados.getExtras().get("data"));
+            foto.setAdjustViewBounds(true);
+            foto.setMaxHeight(Ui.dp(this, 220));
+            dialogo.setView(foto);
+        }
+        dialogo.show();
     }
 
     void atualizarFavoritos() {

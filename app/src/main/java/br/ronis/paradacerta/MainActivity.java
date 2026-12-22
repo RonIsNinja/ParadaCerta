@@ -63,6 +63,9 @@ public class MainActivity extends Activity {
     boolean viajando = false;
     boolean calculando = false;
     boolean aguardandoGpsParaCalcular = false;
+    int geracaoCalculo = 0; // invalida callbacks de cálculo antigo (v0.12)
+    LocationManager gpsManager;
+    LocationListener gpsOuvinte;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -271,8 +274,13 @@ public class MainActivity extends Activity {
         if (inferiorView != null) inferiorView.setVisibility(vis);
         if (flutuantesView != null) flutuantesView.setVisibility(vis);
         // em PiP ficam só o mapa e a próxima instrução
-        if (cartaoInstrucao != null && emPip) {
-            cartaoInstrucao.setVisibility(View.VISIBLE);
+        if (cartaoInstrucao != null) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)
+                cartaoInstrucao.getLayoutParams();
+            lp.setMargins(Ui.dp(this, 12), Ui.dp(this, emPip ? 12 : 196),
+                Ui.dp(this, 12), 0);
+            cartaoInstrucao.setLayoutParams(lp);
+            if (emPip) cartaoInstrucao.setVisibility(View.VISIBLE);
         }
         if (!emPip) atualizarInfo();
     }
@@ -290,6 +298,17 @@ public class MainActivity extends Activity {
             recalcularRota();
         }
         atualizarInfo();
+    }
+
+    @Override protected void onDestroy() {
+        geracaoCalculo++;
+        viajando = false;
+        handler.removeCallbacksAndMessages(null);
+        if (gpsManager != null && gpsOuvinte != null) {
+            try { gpsManager.removeUpdates(gpsOuvinte); } catch (Exception e) {}
+        }
+        rede.shutdownNow();
+        super.onDestroy();
     }
 
     // ---- busca / inverter / limpar ----
@@ -393,6 +412,8 @@ public class MainActivity extends Activity {
           .remove("selDestinoLat").remove("selDestinoLon")
           .putBoolean("selecaoPendente", false).apply();
         viajando = false;
+        geracaoCalculo++;
+        calculando = false;
         aguardandoGpsParaCalcular = false;
         alternativasCache.clear();
         cartaoInstrucao.setVisibility(View.GONE);
@@ -463,6 +484,7 @@ public class MainActivity extends Activity {
         if (codigo != 77) return;
         if (resultado != RESULT_OK) {
             Toast.makeText(this, "Foto cancelada.", Toast.LENGTH_SHORT).show();
+            if (fotoPainelAoIniciar) perguntarTanque(true);
             return;
         }
         // Sem leitura automática nesta versão: nunca afirmar o que não leu.
@@ -470,7 +492,7 @@ public class MainActivity extends Activity {
         String[] opcoes = {"Cheio (100%)", "3/4 (75%)", "Metade (50%)",
             "1/4 (25%)", "Reserva (10%)"};
         int[] valores = {100, 75, 50, 25, 10};
-        new AlertDialog.Builder(this)
+        AlertDialog.Builder dialogo = new AlertDialog.Builder(this)
             .setTitle("⛽ Confira o marcador")
             .setMessage("Não li o painel automaticamente. "
                 + "Olhando a foto, como está o tanque?")
@@ -482,8 +504,19 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
                 if (fotoPainelAoIniciar) iniciarViagemDeFato();
             })
-            .setNegativeButton("Cancelar", null)
-            .show();
+            .setNegativeButton("Cancelar", (d, w) -> {
+                if (fotoPainelAoIniciar) perguntarTanque(true);
+            });
+        // mostra a miniatura que a câmera devolveu, para conferir de verdade
+        if (dados != null && dados.getExtras() != null
+                && dados.getExtras().get("data") instanceof android.graphics.Bitmap) {
+            android.widget.ImageView foto = new android.widget.ImageView(this);
+            foto.setImageBitmap((android.graphics.Bitmap) dados.getExtras().get("data"));
+            foto.setAdjustViewBounds(true);
+            foto.setMaxHeight(Ui.dp(this, 220));
+            dialogo.setView(foto);
+        }
+        dialogo.show();
     }
 
     /** Busca posto próximo em segundo plano, só quando faz sentido avisar. */
@@ -493,7 +526,7 @@ public class MainActivity extends Activity {
                 || Plano.tanqueDesatualizado(prefs));
         if (!precisa) return;
         String chave = rota.origemNome + ">" + rota.destinoNome
-            + "|" + Plano.nivelTanque(prefs) + "|" + Math.round(kmAtual);
+            + "|" + Plano.nivelTanque(prefs);
         if (chave.equals(postoChave)) {
             mostrarPosto();
             return;
@@ -544,7 +577,7 @@ public class MainActivity extends Activity {
         if (oNome == null) oNome = rota.vazia() ? "Minha posição" : rota.origemNome;
         if (oPosicao) {
             if (mapa.gpsLat() != null) { oLat = mapa.gpsLat(); oLon = mapa.gpsLon(); }
-            else { oLat = rota.origemLat; oLon = rota.origemLon; }
+            else { oLat = 0; oLon = 0; } // sem GPS: aguarda, não usa origem velha
         }
         double dLat = dNome != null
             ? Plano.numero(prefs.getString("selDestinoLat", "0"), 0) : rota.destinoLat;
@@ -587,7 +620,9 @@ public class MainActivity extends Activity {
             atualizarInfo();
             return;
         }
-        if (calculando) return;
+        // nova escolha durante cálculo não é descartada: gera geração
+        // nova e o resultado antigo é ignorado ao voltar (v0.12)
+        final int minhaGeracao = ++geracaoCalculo;
         calculando = true;
         resumoTxt.setText("Calculando rotas…");
         Rede.Preferencias pref = preferenciasRota();
@@ -598,6 +633,8 @@ public class MainActivity extends Activity {
                     dNome, (String) lugares[7], dLat, dLon, pref);
                 String avisoFonte = Rede.ultimoAvisoFonte;
                 handler.post(() -> {
+                    if (minhaGeracao != geracaoCalculo
+                            || isFinishing() || isDestroyed()) return;
                     calculando = false;
                     alternativasCache = rotas;
                     escolherRota(rotas.get(0), false);
@@ -620,13 +657,17 @@ public class MainActivity extends Activity {
                             Toast.LENGTH_SHORT).show();
                     }
                 });
-            } catch (Rede.Erro e) {
+            } catch (Exception e) {
                 handler.post(() -> {
+                    if (minhaGeracao != geracaoCalculo
+                            || isFinishing() || isDestroyed()) return;
                     calculando = false;
                     atualizarInfo();
                     new AlertDialog.Builder(this)
                         .setTitle("Não deu para calcular agora")
-                        .setMessage(e.getMessage())
+                        .setMessage(e instanceof Rede.Erro ? e.getMessage()
+                            : "Erro inesperado ao calcular. A rota guardada "
+                                + "continua valendo; tente de novo.")
                         .setPositiveButton("Entendi", null).show();
                 });
             }
@@ -650,6 +691,8 @@ public class MainActivity extends Activity {
             rede.execute(() -> {
                 Rede.finalizarRota(rota);
                 handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (Plano.rotaAtual(this) != rota) return; // já trocou
                     Plano.salvarRota(this, rota);
                     mapa.setRota(rota);
                     atualizarInfo();
@@ -775,7 +818,7 @@ public class MainActivity extends Activity {
     // ---- câmera ----
     void atualizarCamera() {
         boolean seguindo = mapa.estaSeguindo();
-        btnRetomar.setVisibility(seguindo || viajando ? View.GONE : View.VISIBLE);
+        btnRetomar.setVisibility(viajando && !seguindo ? View.VISIBLE : View.GONE);
         btnCamera.setText(seguindo ? "🧭" : "📍");
         btnSeguirFlutuante.setBackground(Ui.fundoArredondado(
             seguindo ? Ui.LARANJA_VIVO : Ui.ESCURO, 28, this));
@@ -825,7 +868,9 @@ public class MainActivity extends Activity {
                 }
                 if (info.metrosForaDaRota > 250) {
                     detalhe += "\n⚠️ " + Plano.formatarDistancia(info.metrosForaDaRota / 1000)
-                        + " fora da rota guardada — ela não muda sozinha.";
+                        + " fora da rota guardada — ela não muda sozinha."
+                        + (prefs.getBoolean("naoRecalcular", true) ? ""
+                            : " Toque em Rotas para recalcular daqui.");
                 }
                 detalheTxt.setText(detalhe);
                 detalheTxt.setVisibility(detalhe.isEmpty() ? View.GONE : View.VISIBLE);
@@ -873,19 +918,41 @@ public class MainActivity extends Activity {
                             recalcularRota();
                         })
                         .setNegativeButton("Manter rota guardada",
-                            (d, w) -> talvezPerguntarTanqueEIniciar())
+                            (d, w) -> verificarRiscoEIniciar())
                         .show();
                     return;
                 }
             }
+            verificarRiscoEIniciar();
+        } else {
+            viajando = false;
+            btnPip.setVisibility(View.GONE);
+            btnViagem.setText("▶️ Iniciar");
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            Toast.makeText(this, "Viagem encerrada. Bom descanso! 🏠", Toast.LENGTH_LONG).show();
+        }
+        atualizarInfo();
+    }
+
+    void verificarRiscoEIniciar() {
             Plano.RotaAtual escolhida = Plano.rotaAtual(this);
-            boolean risco = (escolhida.terraKm >= 0.2 && Plano.evitarTerra(prefs))
+            boolean temVerificada = false;
+            for (Plano.RotaAtual alt : alternativasCache) {
+                if (alt.superficieVerificada && alt.terraKm <= 0.05) {
+                    temVerificada = true; break;
+                }
+            }
+            boolean risco = (escolhida.terraKm > 0.05 && Plano.evitarTerra(prefs))
+                || (!escolhida.superficieVerificada && Plano.evitarTerra(prefs)
+                    && temVerificada)
+                || escolhida.encaixeOrigemM > 50 || escolhida.encaixeDestinoM > 50
                 || (escolhida.pedagio && Plano.evitarPedagio(prefs))
                 || (escolhida.balsa && Plano.evitarBalsa(prefs));
             if (risco) {
                 new AlertDialog.Builder(this)
                     .setTitle("⚠️ Confira esta rota")
-                    .setMessage(escolhida.avisoRota
+                    .setMessage((escolhida.avisoRota.isEmpty()
+                        ? "⚠️ superfície não verificada no mapa" : escolhida.avisoRota)
                         + "\n\nObedeça à sinalização da rua acima de "
                         + "qualquer instrução.")
                     .setPositiveButton("Ver rotas", (d, w) -> {
@@ -901,14 +968,6 @@ public class MainActivity extends Activity {
                 return;
             }
             talvezPerguntarTanqueEIniciar();
-        } else {
-            viajando = false;
-            btnPip.setVisibility(View.GONE);
-            btnViagem.setText("▶️ Iniciar");
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            Toast.makeText(this, "Viagem encerrada. Bom descanso! 🏠", Toast.LENGTH_LONG).show();
-        }
-        atualizarInfo();
     }
 
     void talvezPerguntarTanqueEIniciar() {
@@ -934,7 +993,7 @@ public class MainActivity extends Activity {
     }
 
     void tick() {
-        if (!viajando) return;
+        if (!viajando || isFinishing() || isDestroyed()) return;
         atualizarInfo();
         MapaView.Info info = mapa.info();
         Plano.RotaAtual rota = Plano.rotaAtual(this);
@@ -949,9 +1008,15 @@ public class MainActivity extends Activity {
 
     // ---- GPS ----
     void iniciarGps() {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, 42);
+        boolean fina = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+        boolean aproximada = checkSelfPermission(
+            Manifest.permission.ACCESS_COARSE_LOCATION)
+            == PackageManager.PERMISSION_GRANTED;
+        if (!fina && !aproximada) {
+            requestPermissions(new String[]{
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION}, 42);
             return;
         }
         ligarGps();
@@ -959,8 +1024,13 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int codigo, String[] permissoes, int[] resultados) {
         super.onRequestPermissionsResult(codigo, permissoes, resultados);
-        if (codigo == 42 && resultados.length > 0
-                && resultados[0] == PackageManager.PERMISSION_GRANTED) {
+        boolean alguma = false;
+        if (codigo == 42) {
+            for (int r : resultados) {
+                if (r == PackageManager.PERMISSION_GRANTED) alguma = true;
+            }
+        }
+        if (codigo == 42 && alguma) {
             ligarGps();
         } else if (codigo == 42) {
             Toast.makeText(this,
@@ -972,7 +1042,9 @@ public class MainActivity extends Activity {
 
     void ligarGps() {
         try {
+            if (gpsOuvinte != null) return; // já ligado, sem duplicar
             LocationManager manager = (LocationManager) getSystemService(LOCATION_SERVICE);
+            gpsManager = manager;
             LocationListener ouvinte = new LocationListener() {
                 @Override public void onLocationChanged(Location loc) {
                     velocidadeKmh = loc.hasSpeed() ? loc.getSpeed() * 3.6 : 0;
@@ -995,11 +1067,17 @@ public class MainActivity extends Activity {
                 }
                 @Override public void onStatusChanged(String p, int st, Bundle extras) {}
             };
+            gpsOuvinte = ouvinte;
             for (String provedor : new String[]{
                     LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
                 try {
                     Location ultima = manager.getLastKnownLocation(provedor);
-                    if (ultima != null) ouvinte.onLocationChanged(ultima);
+                    // só posição recente e razoável; velha não vira partida
+                    if (ultima != null
+                            && System.currentTimeMillis() - ultima.getTime() < 120000
+                            && (!ultima.hasAccuracy() || ultima.getAccuracy() <= 500)) {
+                        ouvinte.onLocationChanged(ultima);
+                    }
                     manager.requestLocationUpdates(provedor, 1000, 2, ouvinte);
                 } catch (Exception ignorado) {}
             }

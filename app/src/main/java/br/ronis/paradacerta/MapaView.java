@@ -17,6 +17,7 @@ import android.view.View;
 
 import java.io.File;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -81,7 +82,15 @@ public class MapaView extends View {
     private double kmTotalRota = kmAcumulado.length > 0
         ? kmAcumulado[kmAcumulado.length - 1] : 0;
 
-    private final Map<String, Bitmap> memoria = new HashMap<>();
+    // LRU limitado: cache sem teto estourava memória em viagem longa
+    private final Map<String, Bitmap> memoria =
+        new LinkedHashMap<String, Bitmap>(64, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(
+                    Map.Entry<String, Bitmap> eldest) {
+                return size() > 120;
+            }
+        };
+    private double ultimoKm = -1; // progresso monotônico (v0.12)
     private final Set<String> baixando = new HashSet<>();
     private final ExecutorService rede = Executors.newFixedThreadPool(4);
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -159,6 +168,7 @@ public class MapaView extends View {
         kmAcumulado = Plano.kmAcumulado(rota.pontos);
         kmTotalRota = kmAcumulado.length > 0 ? kmAcumulado[kmAcumulado.length - 1] : 0;
         projSegmento = 0;
+        ultimoKm = -1;
         info.kmNaRota = 0;
         info.kmRestantes = rota.distanciaKm;
         info.metrosForaDaRota = 0;
@@ -338,6 +348,24 @@ public class MapaView extends View {
                 melhorKm = kmAcumulado[i] + t * (kmAcumulado[i + 1] - kmAcumulado[i]);
             }
         }
+        // Progresso monotônico com histerese: snap global pulava em
+        // ida/volta e rua paralela. Se o salto é implausível (volta
+        // >300 m ou avança >2 km) e há projeção razoável perto do
+        // progresso anterior, fica com ela. Salto grande só com
+        // evidência forte (muito mais perto da linha).
+        if (ultimoKm >= 0 && (melhorKm < ultimoKm - 0.3
+                || melhorKm > ultimoKm + 2.0)) {
+            double[] janela = projetarJanela(lat, lon,
+                Math.max(0, ultimoKm - 0.3), ultimoKm + 2.0);
+            if (janela != null && Math.sqrt(melhorDist2) > 30
+                    && janela[1] < Math.sqrt(melhorDist2) + 80) {
+                melhorKm = janela[0];
+                melhorDist2 = janela[1] * janela[1];
+                projSegmento = (int) janela[2];
+                projLat = janela[3]; projLon = janela[4];
+            }
+        }
+        ultimoKm = melhorKm;
         info.kmNaRota = melhorKm;
         info.kmRestantes = Math.max(0, kmTotalRota - melhorKm);
         info.metrosForaDaRota = Math.sqrt(melhorDist2);
@@ -388,6 +416,43 @@ public class MapaView extends View {
                 break;
             }
         }
+    }
+
+    /** Projeção restrita a uma janela de km da rota. {km, distM, seg, lat, lon} */
+    private double[] projetarJanela(double lat, double lon,
+                                    double kmMin, double kmMax) {
+        double cosLat = Math.cos(Math.toRadians(lat));
+        double px = lon * 111320 * cosLat, py = lat * 110540;
+        double melhorDist2 = Double.MAX_VALUE, melhorKm = 0;
+        int melhorSeg = -1;
+        double mLat = lat, mLon = lon;
+        for (int i = 0; i < rota.pontos.length - 1; i++) {
+            if (kmAcumulado[i + 1] < kmMin || kmAcumulado[i] > kmMax) continue;
+            double ax = rota.pontos[i][1] * 111320 * cosLat;
+            double ay = rota.pontos[i][0] * 110540;
+            double bx = rota.pontos[i + 1][1] * 111320 * cosLat;
+            double by = rota.pontos[i + 1][0] * 110540;
+            double dx = bx - ax, dy = by - ay;
+            double comp2 = dx * dx + dy * dy;
+            double t = comp2 == 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / comp2;
+            t = Math.max(0, Math.min(1, t));
+            double qx = ax + t * dx, qy = ay + t * dy;
+            double dist2 = (px - qx) * (px - qx) + (py - qy) * (py - qy);
+            if (dist2 < melhorDist2) {
+                melhorDist2 = dist2;
+                melhorSeg = i;
+                mLat = rota.pontos[i][0] + t * (rota.pontos[i + 1][0] - rota.pontos[i][0]);
+                mLon = rota.pontos[i][1] + t * (rota.pontos[i + 1][1] - rota.pontos[i][1]);
+                melhorKm = kmAcumulado[i] + t * (kmAcumulado[i + 1] - kmAcumulado[i]);
+            }
+        }
+        if (melhorSeg < 0) return null;
+        return new double[]{melhorKm, Math.sqrt(melhorDist2), melhorSeg, mLat, mLon};
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        rede.shutdownNow();
+        super.onDetachedFromWindow();
     }
 
     // ---- desenho ----
@@ -539,18 +604,26 @@ public class MapaView extends View {
         String chave = z + "/" + x + "/" + y;
         Bitmap bmp = memoria.get(chave);
         if (bmp != null) return bmp;
-        File f = MapaOffline.arquivoTile(getContext(), z, x, y);
-        if (f.exists()) {
-            bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
-            if (bmp != null) { memoria.put(chave, bmp); return bmp; }
-        }
+        // disco/rede fora do onDraw: placeholder até carregar (v0.12)
         if (!baixando.contains(chave)) {
             baixando.add(chave);
             rede.execute(() -> {
-                boolean ok = MapaOffline.baixarTile(getContext(), z, x, y);
+                Bitmap carregado = null;
+                File f = MapaOffline.arquivoTile(getContext(), z, x, y);
+                if (f.exists() && f.length() >= 100) {
+                    carregado = BitmapFactory.decodeFile(f.getAbsolutePath());
+                }
+                if (carregado == null
+                        && MapaOffline.baixarTile(getContext(), z, x, y)) {
+                    carregado = BitmapFactory.decodeFile(f.getAbsolutePath());
+                }
+                final Bitmap pronto = carregado;
                 ui.post(() -> {
                     baixando.remove(chave);
-                    if (ok) invalidate();
+                    if (pronto != null) {
+                        memoria.put(chave, pronto);
+                        invalidate();
+                    }
                 });
             });
         }

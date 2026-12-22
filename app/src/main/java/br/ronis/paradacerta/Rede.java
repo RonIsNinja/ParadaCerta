@@ -95,7 +95,7 @@ final class Rede {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(timeoutLeituraMs);
             conn.setRequestProperty("User-Agent",
-                "ParadaCerta/0.10 (Android; app pessoal de navegação e viagem longa)");
+                "ParadaCerta/0.12 (Android; app pessoal de navegação e viagem longa)");
             conn.setRequestProperty("Accept-Language", "pt-BR");
             if (corpoPost != null) {
                 conn.setRequestMethod("POST");
@@ -680,17 +680,24 @@ final class Rede {
         } catch (Erro e) {
             if (ultimoErro == null) ultimoErro = e;
         }
-        candidatas = deduplicar(candidatas);
+        candidatas.removeIf(c -> c.brutos == null || c.brutos.size() < 2);
         if (candidatas.isEmpty()) {
             throw ultimoErro != null ? ultimoErro : new Erro(
                 "Não achei caminho de carro entre esses dois lugares. "
                     + "Confira a origem e o destino e tente de novo.");
         }
-        if (candidatas.size() > 4) candidatas = candidatas.subList(0, 4);
+        // Valida TODAS antes de deduplicar/cortar: cortar antes podia
+        // descartar justamente a alternativa pavimentada (v0.12).
+        if (candidatas.size() > 10) candidatas = candidatas.subList(0, 10);
         for (Candidata c : candidatas) validarSuperficie(c);
         final Preferencias p = pref;
-        candidatas.sort((a, b) -> Double.compare(
-            notaRota(a.rota, p), notaRota(b.rota, p)));
+        candidatas = deduplicar(candidatas, p);
+        candidatas.sort((a, b) -> {
+            int classe = Integer.compare(classeRota(a.rota, p), classeRota(b.rota, p));
+            return classe != 0 ? classe
+                : Double.compare(notaRota(a.rota, p), notaRota(b.rota, p));
+        });
+        if (candidatas.size() > 4) candidatas = candidatas.subList(0, 4);
         List<Plano.RotaAtual> rotas = new ArrayList<>();
         for (Candidata c : candidatas) {
             montarAviso(c.rota);
@@ -727,13 +734,18 @@ final class Rede {
      * "evitar" ligado pesa tanto que atalho de areia nunca ganha da
      * alternativa pavimentada, mesmo ela sendo mais longa.
      */
+    /** Classe anti-areia: 0 pavimentada verificada, 1 não verificada,
+     *  2 com terra/areia. Ordenação lexicográfica (v0.12): penalidade
+     *  finita deixava atalho curto de areia vencer pavimentada longa. */
+    private static int classeRota(Plano.RotaAtual r, Preferencias pref) {
+        if (!pref.evitarTerra) return 0;
+        if (r.terraKm > 0.05) return 2;
+        return r.superficieVerificada ? 0 : 1;
+    }
+
     private static double notaRota(Plano.RotaAtual r, Preferencias pref) {
         double nota = r.duracaoHoras * 60 + r.distanciaKm * 0.15;
-        if (r.terraKm > 0.05) {
-            nota += pref.evitarTerra ? 40 + r.terraKm * 60 : r.terraKm * 5;
-        } else if (r.terraKm < 0 && pref.evitarTerra) {
-            nota += 15; // superfície não verificada não vira recomendada
-        }
+        if (r.terraKm > 0.05) nota += r.terraKm * (pref.evitarTerra ? 10 : 5);
         if (r.pedagio && pref.evitarPedagio) nota += 45;
         if (r.balsa && pref.evitarBalsa) nota += 60;
         if (pref.preferirViaPrincipal && r.distanciaKm > 0) {
@@ -761,6 +773,9 @@ final class Rede {
         } else if (r.terraKm > 0.05) {
             avisos.add("⚠️ trecho curto de terra/areia ("
                 + Plano.formatarDistancia(r.terraKm) + ")");
+        }
+        if (r.terraKm <= 0.05 && !r.superficieVerificada) {
+            avisos.add("⚠️ superfície não verificada no mapa");
         }
         if (r.pedagio) avisos.add("💰 tem pedágio");
         if (r.balsa) avisos.add("⛴️ tem balsa");
@@ -846,6 +861,7 @@ final class Rede {
                     JSONArray par = coords.getJSONArray(k);
                     brutos.add(new double[]{par.getDouble(1), par.getDouble(0)});
                 }
+                if (brutos.size() < 2) continue;
                 Candidata c = new Candidata();
                 c.fonte = "OSRM";
                 c.rota = baseRota(origemNome, origemEndereco, oLat, oLon,
@@ -1124,21 +1140,33 @@ final class Rede {
     }
 
     /** Mesma rota vinda dos dois motores vira uma opção só. */
-    private static List<Candidata> deduplicar(List<Candidata> candidatas) {
+    private static List<Candidata> deduplicar(List<Candidata> candidatas,
+                                              Preferencias pref) {
         List<Candidata> unicas = new ArrayList<>();
         for (Candidata c : candidatas) {
-            boolean duplicada = false;
-            for (Candidata u : unicas) {
+            if (c.brutos == null || c.brutos.isEmpty()) continue;
+            int duplicada = -1;
+            for (int i = 0; i < unicas.size(); i++) {
+                Candidata u = unicas.get(i);
                 double diff = Math.abs(c.rota.distanciaKm - u.rota.distanciaKm);
                 if (diff > Math.max(0.3, u.rota.distanciaKm * 0.04)) continue;
                 double[] meioC = c.brutos.get(c.brutos.size() / 2);
                 double[] meioU = u.brutos.get(u.brutos.size() / 2);
                 if (Plano.haversineKm(meioC[0], meioC[1], meioU[0], meioU[1]) < 0.4) {
-                    duplicada = true;
+                    duplicada = i;
                     break;
                 }
             }
-            if (!duplicada) unicas.add(c);
+            if (duplicada < 0) {
+                unicas.add(c);
+            } else {
+                // mesma rota de motores diferentes: fica a mais segura
+                Candidata u = unicas.get(duplicada);
+                int cc = classeRota(c.rota, pref), cu = classeRota(u.rota, pref);
+                if (cc < cu || (cc == cu && notaRota(c.rota, pref) < notaRota(u.rota, pref))) {
+                    unicas.set(duplicada, c);
+                }
+            }
         }
         return unicas;
     }
@@ -1155,7 +1183,7 @@ final class Rede {
      */
     private static boolean validarTrace(Candidata c) {
         try {
-            double terra = 0, principal = 0;
+            double terra = 0, principal = 0, total = 0, desconhecido = 0;
             boolean pedagio = c.rota.pedagio, balsa = c.rota.balsa;
             int trechos = 0;
             for (int ini = 0; ini < c.brutos.size() - 1; ini += 700) {
@@ -1183,13 +1211,22 @@ final class Rede {
                     String superficie = e.optString("surface", "");
                     String uso = e.optString("use", "");
                     String classe = e.optString("road_class", "");
-                    if (superficie.equals("gravel") || superficie.equals("dirt")
-                            || superficie.equals("compacted")
-                            || superficie.equals("path")
-                            || superficie.equals("impassable")
-                            || uso.equals("track") || uso.equals("path")) {
-                        terra += comprimento;
-                    }
+                    total += comprimento;
+                    boolean terraTrecho = superficie.equals("gravel")
+                        || superficie.equals("dirt") || superficie.equals("compacted")
+                        || superficie.equals("path") || superficie.equals("impassable")
+                        || superficie.equals("unpaved") || superficie.equals("sand")
+                        || superficie.equals("ground") || superficie.equals("earth")
+                        || superficie.equals("mud") || superficie.equals("grass")
+                        || superficie.equals("fine_gravel")
+                        || uso.equals("track") || uso.equals("path");
+                    boolean pavimentado = superficie.equals("paved")
+                        || superficie.equals("asphalt") || superficie.equals("concrete")
+                        || superficie.equals("paving_stones")
+                        || superficie.equals("sett") || superficie.equals("cobblestone")
+                        || superficie.equals("metal") || superficie.equals("wood");
+                    if (terraTrecho) terra += comprimento;
+                    else if (!pavimentado) desconhecido += comprimento;
                     if (classe.equals("motorway") || classe.equals("trunk")
                             || classe.equals("primary")) {
                         principal += comprimento;
@@ -1203,7 +1240,10 @@ final class Rede {
             c.rota.viaPrincipalKm = principal;
             c.rota.pedagio = pedagio;
             c.rota.balsa = balsa;
-            c.rota.superficieVerificada = true;
+            // sem registro de superfície em trecho relevante não é
+            // "sem terra": é não verificado (v0.12, honesto)
+            c.rota.superficieVerificada =
+                desconhecido <= Math.max(0.2, total * 0.10);
             return true;
         } catch (Exception e) {
             return false;
@@ -1306,7 +1346,8 @@ final class Rede {
             c.rota.terraKm = terra;
             c.rota.pedagio = pedagio;
             c.rota.balsa = balsa;
-            c.rota.superficieVerificada = true;
+            // Overpass só acha terra conhecida; ausência não prova asfalto
+            c.rota.superficieVerificada = false;
         } catch (Exception ignorado) {
             // sem validação: aviso honesto de "não verificado"
         }
@@ -1560,7 +1601,7 @@ final class Rede {
                     if (melhor.uf.isEmpty()) melhor.uf = cidadeUf[1];
                 }
                 String nomeCidade = melhor.cidade.isEmpty()
-                    ? (melhor.nome.isEmpty() ? "Parada no km " + Math.round(melhorProj[0])
+                    ? (melhor.nome.isEmpty() ? ""
                                              : melhor.nome)
                     : melhor.cidade + (melhor.uf.isEmpty() ? "" : ", " + melhor.uf);
                 String local = melhor.nome.isEmpty()
