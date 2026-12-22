@@ -20,6 +20,11 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
+ * v0.13: busca, rota e tiles pela TomTom através do proxy do ParadaCerta
+ * (chave só no servidor; usuário não cria chave nenhuma). OpenStreetMap/
+ * Nominatim/OSRM/Valhalla/Overpass e a base local ficam SÓ como reserva
+ * nesta etapa, para comparação e segurança, com remoção planejada.
+ *
  * Rede aberta, sem chave: busca de ENDEREÇO no Nominatim/OpenStreetMap,
  * rotas reais com instruções de rua e PARADAS REAIS sobre a rota em
  * viagem longa (v0.5/v0.6).
@@ -61,6 +66,9 @@ import java.util.Set;
  */
 final class Rede {
 
+    /** Proxy TomTom do ParadaCerta (busca/rota/tile; chave no servidor). */
+    static final String PROXY_BASE = "https://paradacerta-proxy.vercel.app";
+
     static class Lugar {
         final String nome;      // curto, p/ barra do mapa: "Av. Beira Mar, 1000"
         final String detalhe;   // endereço completo formatado
@@ -95,7 +103,7 @@ final class Rede {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(timeoutLeituraMs);
             conn.setRequestProperty("User-Agent",
-                "ParadaCerta/0.12 (Android; app pessoal de navegação e viagem longa)");
+                "ParadaCerta/0.13 (Android; app pessoal de navegação e viagem longa)");
             conn.setRequestProperty("Accept-Language", "pt-BR");
             if (corpoPost != null) {
                 conn.setRequestMethod("POST");
@@ -172,50 +180,39 @@ final class Rede {
 
     static List<Lugar> buscar(String termo, double gpsLat, double gpsLon)
             throws Erro {
-        return buscar(termo, gpsLat, gpsLon, "");
-    }
-
-    static List<Lugar> buscar(String termo, double gpsLat, double gpsLon,
-                              String tomtomKey) throws Erro {
         List<Lugar> lugares = new ArrayList<>();
         Set<String> vistos = new HashSet<>();
         Erro ultimoErro = null;
-        // 0) base local de lugares conhecidos (v0.8): nome completo,
-        // sigla ou nome antigo casando forte volta na hora, no topo e
-        // sem selo de aproximado — inclusive sem internet. É assim que
-        // "planta automotiva do Ceará" e "PACE" acham a PACE mesmo o
-        // nome novo ainda não constando no OpenStreetMap.
+        ultimoAvisoFonte = "";
+        // 0) TomTom via proxy (v0.13): fonte principal, busca principiada
+        // no servidor (várias estratégias, fusão e reranqueamento).
+        // Usuário não tem chave nenhuma; a chave vive no proxy.
+        try {
+            List<Lugar> tomtom = buscarTomTomProxy(termo, gpsLat, gpsLon);
+            for (Lugar lugar : tomtom) {
+                if (vistos.add(lugar.chave())) lugares.add(lugar);
+            }
+            if (!lugares.isEmpty() && temResultadoBom(termo, lugares)) {
+                ordenarResultados(termo, lugares, gpsLat, gpsLon);
+                return lugares.size() > 10
+                    ? new ArrayList<>(lugares.subList(0, 10)) : lugares;
+            }
+        } catch (Exception e) {
+            ultimoAvisoFonte =
+                "TomTom (proxy) não respondeu; usando reserva do mapa aberto.";
+        }
+        // RESERVA nesta etapa (remoção planejada): base local de lugares
+        // conhecidos + Nominatim. Só entra se o proxy falhar ou voltar
+        // fraco — não é mais a fonte principal nem tampa-buraco novo.
         List<LugaresConhecidos.LugarLocal> locais =
             LugaresConhecidos.buscar(termo);
         for (LugaresConhecidos.LugarLocal local : locais) {
             Lugar lugar = new Lugar(local.nome, local.detalhe, local.tipo,
                 local.lat, local.lon);
             lugar.pontosBase = 100 + local.pontos / 10;
-            lugares.add(lugar);
-            vistos.add(lugar.chave());
+            if (vistos.add(lugar.chave())) lugares.add(lugar);
             vistos.add(semAcento(local.nome) + "@"
                 + String.format(Locale.US, "%.3f,%.3f", local.lat, local.lon));
-        }
-        if (!locais.isEmpty() && locais.get(0).pontos >= 850) {
-            return lugares; // casamento forte: não precisa da rede
-        }
-        // TomTom (fonte principal quando há chave gratuita configurada);
-        // sem chave ou se ela falhar, segue na reserva aberta e avisa.
-        if (tomtomKey != null && !tomtomKey.trim().isEmpty()) {
-            try {
-                List<Lugar> tomtom = buscarTomTom(termo, gpsLat, gpsLon,
-                    tomtomKey.trim());
-                for (Lugar lugar : tomtom) {
-                    if (vistos.add(lugar.chave())) lugares.add(lugar);
-                }
-                if (!lugares.isEmpty() && temResultadoBom(termo, lugares)) {
-                    ordenarResultados(termo, lugares, gpsLat, gpsLon);
-                    return lugares.size() > 10
-                        ? new ArrayList<>(lugares.subList(0, 10)) : lugares;
-                }
-            } catch (Exception e) {
-                ultimoAvisoFonte = "TomTom não respondeu; usando mapa aberto.";
-            }
         }
         // 1) estruturada, quando o texto parece endereço (rua, número, cidade)
         String[] estruturada = interpretarEndereco(termo);
@@ -289,41 +286,29 @@ final class Rede {
         return lugares;
     }
 
-    /** Busca TomTom (chave gratuita do usuário, sem cartão embutido). */
-    private static List<Lugar> buscarTomTom(String termo, double gpsLat,
-                                            double gpsLon, String chave)
+    /** Busca TomTom pelo proxy (resposta já fundida/reranqueada). */
+    private static List<Lugar> buscarTomTomProxy(String termo, double gpsLat,
+                                                 double gpsLon)
             throws Exception {
-        StringBuilder url = new StringBuilder(
-            "https://api.tomtom.com/search/2/search/")
-            .append(URLEncoder.encode(termo, "UTF-8"))
-            .append(".json?key=").append(URLEncoder.encode(chave, "UTF-8"))
-            .append("&countrySet=BR&limit=10&language=pt-BR");
-        if (!Double.isNaN(gpsLat)) {
+        StringBuilder url = new StringBuilder(PROXY_BASE)
+            .append("/api/search?q=").append(URLEncoder.encode(termo, "UTF-8"))
+            .append("&limit=10");
+        if (!Double.isNaN(gpsLat) && !Double.isNaN(gpsLon)) {
             url.append(String.format(Locale.US, "&lat=%f&lon=%f", gpsLat, gpsLon));
         }
         JSONObject j = new JSONObject(get(url.toString()));
-        JSONArray resultados = j.optJSONArray("results");
+        JSONArray resultados = j.optJSONArray("resultados");
         List<Lugar> lugares = new ArrayList<>();
         if (resultados == null) return lugares;
         for (int i = 0; i < resultados.length(); i++) {
             JSONObject r = resultados.getJSONObject(i);
-            JSONObject pos = r.optJSONObject("position");
-            if (pos == null) continue;
-            JSONObject end = r.optJSONObject("address");
-            JSONObject poi = r.optJSONObject("poi");
-            String nome = poi != null ? poi.optString("name", "") : "";
-            String rua = end == null ? "" : end.optString("streetName", "");
-            String numero = end == null ? "" : end.optString("streetNumber", "");
-            if (nome.isEmpty()) {
-                nome = numero.isEmpty() ? rua : rua + ", " + numero;
-            }
-            if (nome.isEmpty()) nome = termo;
-            String detalhe = end == null ? ""
-                : end.optString("freeformAddress", "");
-            String tipo = r.optString("type", "");
-            lugares.add(new Lugar(nome, detalhe,
-                tipo.equals("POI") ? "amenity" : "road",
-                pos.getDouble("lat"), pos.getDouble("lon")));
+            String nome = r.optString("nome", "");
+            if (nome.isEmpty()) continue;
+            Lugar lugar = new Lugar(nome, r.optString("detalhe", ""),
+                "POI".equals(r.optString("tipo", "")) ? "amenity" : "road",
+                r.getDouble("lat"), r.getDouble("lon"));
+            lugar.aproximado = r.optBoolean("aproximado", false);
+            lugares.add(lugar);
         }
         return lugares;
     }
@@ -617,7 +602,6 @@ final class Rede {
         boolean evitarPedagio = false;
         boolean evitarBalsa = false;
         boolean preferirViaPrincipal = true;
-        String tomtomKey = ""; // chave gratuita configurável (opcional)
     }
 
     /** Aviso passageiro da fonte de mapas (quem chama mostra em toast). */
@@ -660,13 +644,15 @@ final class Rede {
         List<Candidata> candidatas = new ArrayList<>();
         Erro ultimoErro = null;
         ultimoAvisoFonte = "";
-        if (pref.tomtomKey != null && !pref.tomtomKey.trim().isEmpty()) {
-            try {
-                candidatas.addAll(candidatasTomTom(origemNome, origemEndereco,
-                    oLat, oLon, destinoNome, destinoEndereco, dLat, dLon, pref));
-            } catch (Exception e) {
-                ultimoAvisoFonte = "TomTom não respondeu; usando mapa aberto.";
-            }
+        // TomTom via proxy: fonte principal (v0.13). OSRM/Valhalla abaixo
+        // são reserva desta etapa e também alimentam a validação de
+        // superfície anti-areia, que a TomTom não expõe trecho a trecho.
+        try {
+            candidatas.addAll(candidatasTomTom(origemNome, origemEndereco,
+                oLat, oLon, destinoNome, destinoEndereco, dLat, dLon, pref));
+        } catch (Exception e) {
+            ultimoAvisoFonte =
+                "TomTom (proxy) não respondeu; usando reserva do mapa aberto.";
         }
         try {
             candidatas.addAll(candidatasOsrm(origemNome, origemEndereco, oLat, oLon,
@@ -903,75 +889,63 @@ final class Rede {
         }
     }
 
-    // ---- candidatas TomTom (fonte principal com chave gratuita) ----
+    // ---- candidatas TomTom via proxy (fonte principal, v0.13) ----
     private static List<Candidata> candidatasTomTom(
             String origemNome, String origemEndereco, double oLat, double oLon,
             String destinoNome, String destinoEndereco, double dLat, double dLon,
             Preferencias pref) throws Exception {
         List<String> evitar = new ArrayList<>();
-        if (pref.evitarTerra) evitar.add("unpavedRoads");
-        if (pref.evitarPedagio) evitar.add("tollRoads");
-        if (pref.evitarBalsa) evitar.add("ferries");
-        StringBuilder url = new StringBuilder(String.format(Locale.US,
-            "https://api.tomtom.com/routing/1/calculateRoute/%f,%f:%f,%f/json",
-            oLat, oLon, dLat, dLon));
-        url.append("?key=").append(URLEncoder.encode(pref.tomtomKey.trim(), "UTF-8"));
-        url.append("&routeType=").append(pref.preferirViaPrincipal ? "fastest" : "shortest");
-        url.append("&traffic=false&travelMode=car&instructionsType=text");
-        url.append("&language=pt-BR&maxAlternatives=2");
+        if (pref.evitarTerra) evitar.add("unpaved");
+        if (pref.evitarPedagio) evitar.add("toll");
+        if (pref.evitarBalsa) evitar.add("ferry");
+        StringBuilder url = new StringBuilder(PROXY_BASE)
+            .append(String.format(Locale.US,
+                "/api/route?from=%f,%f&to=%f,%f&alternatives=2&fastest=%d",
+                oLat, oLon, dLat, dLon, pref.preferirViaPrincipal ? 1 : 0));
         if (!evitar.isEmpty()) {
             url.append("&avoid=").append(String.join(",", evitar));
         }
         JSONObject j = new JSONObject(get(url.toString()));
-        JSONArray rotas = j.optJSONArray("routes");
+        JSONArray rotas = j.optJSONArray("rotas");
         List<Candidata> lista = new ArrayList<>();
         if (rotas == null) return lista;
         for (int i = 0; i < rotas.length(); i++) {
             JSONObject rota = rotas.getJSONObject(i);
-            JSONObject resumo = rota.getJSONObject("summary");
-            JSONArray legs = rota.getJSONArray("legs");
+            JSONArray pontosJson = rota.optJSONArray("pontos");
+            if (pontosJson == null) continue;
             List<double[]> brutos = new ArrayList<>();
-            Map<String, Double> kmPorVia = new HashMap<>();
-            for (int l = 0; l < legs.length(); l++) {
-                JSONArray pontos = legs.getJSONObject(l).optJSONArray("points");
-                if (pontos == null) continue;
-                for (int k = 0; k < pontos.length(); k++) {
-                    JSONObject pt = pontos.getJSONObject(k);
-                    brutos.add(new double[]{pt.getDouble("latitude"),
-                        pt.getDouble("longitude")});
-                }
+            for (int k = 0; k < pontosJson.length(); k++) {
+                JSONArray par = pontosJson.getJSONArray(k);
+                brutos.add(new double[]{par.getDouble(0), par.getDouble(1)});
             }
             if (brutos.size() < 2) continue;
             Candidata c = new Candidata();
             c.fonte = "TomTom";
             c.rota = baseRota(origemNome, origemEndereco, oLat, oLon,
                 destinoNome, destinoEndereco, dLat, dLon);
-            c.rota.distanciaKm = resumo.getDouble("lengthInMeters") / 1000.0;
-            c.rota.duracaoHoras = resumo.getDouble("travelTimeInSeconds") / 3600.0;
+            c.rota.distanciaKm = rota.optDouble("distanciaM", 0) / 1000.0;
+            c.rota.duracaoHoras = rota.optDouble("duracaoS", 0) / 3600.0;
             fecharGeometria(c, brutos);
-            // instruções e seções (pedágio/balsa/terra quando constarem)
-            JSONObject guidance = rota.optJSONObject("guidance");
-            JSONArray instrucoes = guidance == null ? null
-                : guidance.optJSONArray("instructions");
+            Map<String, Double> kmPorVia = new HashMap<>();
+            JSONArray instrucoes = rota.optJSONArray("instrucoes");
             if (instrucoes != null) {
                 for (int k = 0; k < instrucoes.length(); k++) {
                     JSONObject ins = instrucoes.getJSONObject(k);
-                    String texto = ins.optString("message", "");
+                    String texto = ins.optString("texto", "");
                     if (texto.isEmpty()) continue;
-                    double km = ins.optDouble("routeOffsetInMeters", 0) / 1000.0;
-                    String manobra = ins.optString("maneuver", "");
-                    c.rota.manobras.add(new Plano.Manobra(km,
-                        setaTomTom(manobra), texto,
+                    String manobra = ins.optString("manobra", "");
+                    c.rota.manobras.add(new Plano.Manobra(
+                        ins.optDouble("km", 0), setaTomTom(manobra), texto,
                         manobra.contains("ARRIVE")));
-                    String rua = ins.optString("street", "");
+                    String rua = ins.optString("rua", "");
                     if (!rua.isEmpty()) kmPorVia.merge(rua, 0.5, Double::sum);
                 }
             }
-            JSONArray secoes = rota.optJSONArray("sections");
+            JSONArray secoes = rota.optJSONArray("secoes");
             if (secoes != null) {
                 for (int k = 0; k < secoes.length(); k++) {
                     String tipo = secoes.getJSONObject(k)
-                        .optString("sectionType", "").toUpperCase(Locale.US);
+                        .optString("tipo", "").toUpperCase(Locale.US);
                     if (tipo.contains("TOLL")) c.rota.pedagio = true;
                     if (tipo.contains("FERRY")) c.rota.balsa = true;
                 }

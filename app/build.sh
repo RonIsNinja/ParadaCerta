@@ -19,7 +19,7 @@ echo "== aapt2 link =="
   --manifest "$SRC/AndroidManifest.xml" \
   --java "$OUT/gen" \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 12 --version-name 0.12 \
+  --version-code 13 --version-name 0.13 \
   "$OUT/res/res.zip"
 
 echo "== javac =="
@@ -45,9 +45,9 @@ fi
 mkdir -p "$BASE/files"
 "$BT/apksigner" sign --ks "$BASE/tools/debug.keystore" --ks-pass pass:android \
   --ks-key-alias androiddebugkey --key-pass pass:android \
-  --out "$BASE/files/ParadaCerta-v12.apk" "$OUT/aligned.apk"
+  --out "$BASE/files/ParadaCerta-v13.apk" "$OUT/aligned.apk"
 
 echo "== verificar =="
-"$BT/apksigner" verify --verbose "$BASE/files/ParadaCerta-v12.apk" | head -4
-"$BT/aapt2" dump badging "$BASE/files/ParadaCerta-v12.apk" | head -5
-ls -lh "$BASE/files/ParadaCerta-v12.apk"
+"$BT/apksigner" verify --verbose "$BASE/files/ParadaCerta-v13.apk" | head -4
+"$BT/aapt2" dump badging "$BASE/files/ParadaCerta-v13.apk" | head -5
+ls -lh "$BASE/files/ParadaCerta-v13.apk"

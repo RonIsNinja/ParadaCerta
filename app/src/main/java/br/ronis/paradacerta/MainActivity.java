@@ -599,7 +599,6 @@ public class MainActivity extends Activity {
         pref.evitarPedagio = Plano.evitarPedagio(prefs);
         pref.evitarBalsa = Plano.evitarBalsa(prefs);
         pref.preferirViaPrincipal = Plano.preferirViaPrincipal(prefs);
-        pref.tomtomKey = prefs.getString("tomtomKey", "");
         return pref;
     }
 
@@ -640,13 +639,6 @@ public class MainActivity extends Activity {
                     escolherRota(rotas.get(0), false);
                     if (!avisoFonte.isEmpty()) {
                         Toast.makeText(this, avisoFonte, Toast.LENGTH_SHORT).show();
-                    } else if (pref.tomtomKey == null || pref.tomtomKey.isEmpty()) {
-                        if (!avisoFonteMostrado) {
-                            avisoFonteMostrado = true;
-                            Toast.makeText(this,
-                                "Sem chave TomTom: usando mapa aberto.",
-                                Toast.LENGTH_SHORT).show();
-                        }
                     }
                     if (rotas.size() > 1) {
                         mostrarAlternativas(rotas);

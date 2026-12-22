@@ -1,0 +1,13 @@
+{
+  "description": "Proxy TomTom do ParadaCerta: busca, rota e tiles com a chave só no servidor",
+  "engines": {
+    "node": ">=20"
+  },
+  "name": "paradacerta-proxy",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "type": "module",
+  "version": "0.13.0"
+}

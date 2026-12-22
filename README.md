@@ -1,4 +1,4 @@
-# ParadaCerta v0.12 — auditoria: areia nunca recomendada, sem parada fantasma
+# ParadaCerta v0.13 — TomTom pelo proxy: mapa, busca e rota
 
 Nascido da ida Horizonte → Novo Oriente (20/12/2026): o Waze travou,
 recalculou sozinho e não sugeriu parada. O ParadaCerta faz o contrário:
@@ -11,6 +11,63 @@ Uber tanto com o nome de PACE, que são as siglas, quanto com o nome
 planta automotiva do Ceará"*. O nome novo ainda não consta no
 OpenStreetMap (só a Produção Troller, no mesmo polo) — então o app
 ganhou uma base local de lugares conhecidos.
+
+## O que mudou na v0.13
+
+**Feedback do Ronis:** *"Não dá pra testar o app com esse mapa atual"* —
+o mapa aberto está desatualizado na região dele, faltam ruas do bairro.
+Então a migração TomTom saiu do papel nesta versão, com o mapa como
+prioridade:
+
+- **🗺️ Mapa TomTom ao abrir.** Tiles raster TomTom (Orbis, street-light)
+  servidos pelo **proxy do ParadaCerta na Vercel**
+  (`paradacerta-proxy.vercel.app`, código em `proxy/`). A chave TomTom
+  vive só no servidor, em variável de ambiente: **nunca no APK, nunca
+  no GitHub, e o usuário não cria chave nem conta**. Atribuição
+  "© TomTom" no mapa. Comparação real no Buenos Aires II (Horizonte/CE,
+  zoom 16, mesmo tile): o OSM mostra a metade sul do bairro quase vazia,
+  sem as ruas; o tile TomTom mostra a malha completa com nomes
+  (Rua Sebastião Sales, Rua Raimundo N. Lopes, Lagoinha…). É o critério
+  de aceite desta versão: abrir na região do Ronis e enxergar as ruas
+  reais.
+- **🔎 Busca TomTom principiada, sem tampa-buracos.** O proxy entende a
+  consulta de forma genérica (normalização, siglas/acrônimos, sinônimos
+  de categoria como planta/fábrica/indústria, cidade/UF), busca por
+  várias estratégias em paralelo (fuzzy, POI, variantes, categoria
+  quando a intenção é genérica), funde, deduplica e reranqueia por
+  relevância, cobertura dos termos, distância e similaridade de sigla.
+  Incerto volta marcado "≈ aproximado". Nada de lugar específico no
+  código. Bateria real (17 consultas): PACE pela sigla, endereço com
+  número exato (Av. Beira Mar, 1000), UFC, posto/farmácia/mercado perto,
+  rodoviária, aeroporto, Canindé, Praia do Futuro, Av. Paulista e Cristo
+  Redentor no topo; nome por extenso que não é alias na base continua
+  aproximado honesto, sem fingir que achou.
+- **🧭 Rota TomTom pelo proxy** (com trânsito, alternativas e
+  evitar terra/pedágio/balsa conforme os Ajustes), instruções em pt-BR.
+  Testado: Horizonte→PACE, Horizonte→Pacajus e Horizonte→Novo Oriente
+  (417 km) com alternativas. A validação de superfície anti-areia da
+  v0.12 **continua valendo** sobre todas as candidatas: areia nunca é a
+  recomendada havendo pavimentada, nunca recalcular sozinho e parada
+  genérica nunca exibida — nada disso regrediu.
+- **⚙️ Campo de chave saiu dos Ajustes.** Não existe mais "cole sua
+  chave TomTom": busca, rota e mapa vêm pelo servidor do ParadaCerta.
+- **🛟 Reserva, por enquanto.** OpenStreetMap/Nominatim/OSRM/Valhalla/
+  Overpass e a base local de lugares continuam no código **só como
+  reserva** se o proxy não responder (com toast avisando), para
+  comparação e segurança nesta etapa. Remoção é a próxima etapa, depois
+  do teste real — inclusive porque paradas/posto ainda usam Overpass e
+  a validação de superfície ainda usa dados do mapa aberto.
+- **💾 Cache de tiles honesto.** No aparelho, cache de uso com validade
+  de 30 dias e teto de arquivos (poda automática); no proxy, cache de
+  CDN. **Offline de verdade não é prometido**: sem internet, o app
+  mostra o cache que já viu + a rota guardada; área nunca vista fica
+  sem mapa até ter sinal. O botão de baixar a rota pré-carrega o
+  corredor dela nesse mesmo cache, com a mesma validade.
+- **🔑 Um passo manual para ligar:** a variável `TOMTOM_API_KEY` precisa
+  ser colocada no painel da Vercel (projeto `paradacerta-proxy` →
+  Settings → Environment Variables → Production) seguida de redeploy.
+  Sem ela, o proxy responde 503, o app avisa e cai para a reserva.
+  Passo a passo em `proxy/README.md`.
 
 ## O que mudou na v0.12
 
@@ -70,16 +127,15 @@ garantia de verdade:
   ("Horizonte"/"Ceará" continuam sendo a cidade). Manutenção
   transitória: ver o plano TomTom abaixo.
 
-## Plano TomTom (direção do Ronis, ainda NÃO executado)
+## Plano TomTom (executado na v0.13: proxy + mapa/busca/rota)
 
 O Ronis decidiu: **sem mapeamento local de lugares** (a base
 `LugaresConhecidos`/PACE não deveria existir), OpenStreetMap considerado
 limitado/desatualizado, migração definitiva para **TomTom**, e o usuário
 final **não** cria a própria chave. Arquitetura: chave do Ronis num
-**proxy backend** (Vercel conectado é o candidato), app chama o proxy,
-chave **nunca** embutida no APK nem no GitHub. Nesta versão nada disso
-foi executado; a base local e o OSM continuam para não regredir busca,
-rota e paradas que hoje funcionam.
+**proxy backend** na Vercel, app chama o proxy, chave **nunca**
+embutida no APK nem no GitHub. Executado na v0.13 para mapa, busca e
+rota; a base local e o OSM continuam só como reserva até a remoção.
 
 Onde cada fonte é usada hoje e o que viraria:
 
@@ -362,7 +418,7 @@ achou *"planta automotiva do Ceará"*.
   atualização e foto do painel. Sem resumo da rota.
 
 ## Como instalar no Motorola
-1. Baixe `ParadaCerta-v12.apk`. Instala por cima da v0.11.
+1. Baixe `ParadaCerta-v13.apk`. Instala por cima da v0.12.
 2. Toque no arquivo; se o Android avisar fonte desconhecida:
    **Configurações → Permitir desta fonte** e volte. Toque em **Instalar**.
 3. Aceite a localização. Toque em **Destino** e busque um
@@ -420,5 +476,5 @@ Desktop Head Unit.
   (Nominatim/Overpass), rota do OSRM público, atribuição © OpenStreetMap.
 - Build manual sem Gradle: `../app/build.sh` (aapt2 + javac + d8 +
   zipalign + apksigner), JDK 17 e Android SDK 34 em `../tools/`.
-- Pacote `br.ronis.paradacerta`, versão 0.12 (versionCode 12),
+- Pacote `br.ronis.paradacerta`, versão 0.13 (versionCode 13),
   minSdk 26, targetSdk 34. Permissões: internet e localização.

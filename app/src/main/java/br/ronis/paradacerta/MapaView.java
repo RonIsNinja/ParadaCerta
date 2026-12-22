@@ -25,7 +25,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Mapa OpenStreetMap próprio (tiles raster, Web Mercator), sem biblioteca externa,
+ * Mapa próprio com tiles TomTom via proxy (raster, Web Mercator), sem biblioteca externa,
  * para caber no build manual sem Gradle.
  *
  * v0.6 — viagem curta útil: instrução real do OSRM com nome de rua
@@ -589,8 +589,8 @@ public class MapaView extends View {
             }
         }
 
-        // atribuição obrigatória do OpenStreetMap (acima da barra de abas)
-        String atr = "© OpenStreetMap contributors";
+        // atribuição do mapa TomTom (acima da barra de abas)
+        String atr = "© TomTom";
         float aw = pAtribuicao.measureText(atr);
         Paint fundoAtr = new Paint();
         fundoAtr.setColor(Color.argb(170, 255, 255, 255));
@@ -610,11 +610,15 @@ public class MapaView extends View {
             rede.execute(() -> {
                 Bitmap carregado = null;
                 File f = MapaOffline.arquivoTile(getContext(), z, x, y);
-                if (f.exists() && f.length() >= 100) {
+                if (MapaOffline.tileValido(f)) {
                     carregado = BitmapFactory.decodeFile(f.getAbsolutePath());
                 }
                 if (carregado == null
                         && MapaOffline.baixarTile(getContext(), z, x, y)) {
+                    carregado = BitmapFactory.decodeFile(f.getAbsolutePath());
+                }
+                if (carregado == null && f.exists() && f.length() >= 100) {
+                    // sem internet: cache vencido ainda é melhor que nada
                     carregado = BitmapFactory.decodeFile(f.getAbsolutePath());
                 }
                 final Bitmap pronto = carregado;

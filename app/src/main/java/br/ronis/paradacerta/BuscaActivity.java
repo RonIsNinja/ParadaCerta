@@ -212,8 +212,7 @@ public class BuscaActivity extends Activity {
         resultados.removeAllViews();
         rede.execute(() -> {
             try {
-                List<Rede.Lugar> lugares = Rede.buscar(termo, gpsLat, gpsLon,
-                    Plano.prefs(this).getString("tomtomKey", ""));
+                List<Rede.Lugar> lugares = Rede.buscar(termo, gpsLat, gpsLon);
                 if (!Rede.ultimoAvisoFonte.isEmpty()) {
                     String aviso = Rede.ultimoAvisoFonte;
                     Rede.ultimoAvisoFonte = "";

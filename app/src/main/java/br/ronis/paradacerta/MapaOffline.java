@@ -15,7 +15,12 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Tiles OpenStreetMap: arquivo em disco, download e pacote offline da rota. */
+/** Tiles TomTom via proxy (v0.13): cache em disco com validade e teto.
+ * Decisão de offline honesta: isto é CACHE DE USO (o que você já viu,
+ * válido por 30 dias), não um pacote de mapa offline para guardar para
+ * sempre nem para redistribuir. Sem internet, o app mostra o cache que
+ * tiver + a rota guardada; área nunca vista fica sem mapa até ter sinal.
+ * Tiles OSM de versões antigas ficam em outra pasta e não são usados. */
 final class MapaOffline {
 
     interface Progresso {
@@ -25,20 +30,30 @@ final class MapaOffline {
 
     private MapaOffline() {}
 
+    /** Validade do cache de tiles no aparelho. */
+    static final long VALIDADE_MS = 30L * 24 * 60 * 60 * 1000;
+    /** Teto aproximado do cache (arquivos), para não crescer sem limite. */
+    static final int TETO_ARQUIVOS = 4000;
+
     static File arquivoTile(Context ctx, int z, int x, int y) {
         return new File(ctx.getFilesDir(),
-            String.format(Locale.US, "tiles/%d/%d/%d.png", z, x, y));
+            String.format(Locale.US, "tiles-tomtom/%d/%d/%d.png", z, x, y));
+    }
+
+    static boolean tileValido(File f) {
+        return f.exists() && f.length() >= 100
+            && System.currentTimeMillis() - f.lastModified() < VALIDADE_MS;
     }
 
     static boolean baixarTile(Context ctx, int z, int x, int y) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(String.format(Locale.US,
-                "https://tile.openstreetmap.org/%d/%d/%d.png", z, x, y));
+                "%s/api/tile/%d/%d/%d.png", Rede.PROXY_BASE, z, x, y));
             conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(15000);
-            conn.setRequestProperty("User-Agent", "ParadaCerta/0.12 (Android; app pessoal de viagem longa)");
+            conn.setRequestProperty("User-Agent", "ParadaCerta/0.13 (Android; app pessoal de viagem longa)");
             if (conn.getResponseCode() != 200) return false;
             File f = arquivoTile(ctx, z, x, y);
             f.getParentFile().mkdirs();
@@ -70,11 +85,11 @@ final class MapaOffline {
     }
 
     /**
-     * Baixa os tiles ao longo da rota nos zooms de visão geral (8 a 11,
-     * até 13 em rota curta).
-     * O zoom de rua (16-17) carrega online e fica em cache conforme você
-     * passa/previsualiza — baixar a rota inteira em zoom de rua seriam
-     * milhares de tiles, contra a política de uso do OpenStreetMap.
+     * Pré-carrega no cache os tiles ao longo da rota nos zooms de visão
+     * geral (8 a 11, até 13 em rota curta), pelo proxy TomTom.
+     * Zoom de rua carrega online e entra no cache conforme você passa.
+     * Não é download em massa do mapa: é o corredor da sua rota, com a
+     * mesma validade de 30 dias do resto do cache.
      */
     private static final java.util.concurrent.atomic.AtomicBoolean BAIXANDO_OFFLINE =
         new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -109,16 +124,47 @@ final class MapaOffline {
                 int x = Integer.parseInt(partes[1]);
                 int y = Integer.parseInt(partes[2]);
                 File existente = arquivoTile(ctx, z, x, y);
-                if ((existente.exists() && existente.length() >= 100)
-                        || baixarTile(ctx, z, x, y)) baixados++;
+                if (tileValido(existente) || baixarTile(ctx, z, x, y)) baixados++;
                 feitos++;
                 final int f = feitos;
                 if (f % 10 == 0 || f == total) ui.post(() -> cb.progresso(f, total));
             }
+            podarCache(ctx);
             final int b = baixados;
             BAIXANDO_OFFLINE.set(false);
             ui.post(() -> cb.terminou(b, total));
             rede.shutdown();
         });
+    }
+
+    /** Remove tiles vencidos e, se passar do teto, os mais antigos. */
+    static void podarCache(Context ctx) {
+        try {
+            java.util.List<File> arquivos = new java.util.ArrayList<>();
+            coletar(new File(ctx.getFilesDir(), "tiles-tomtom"), arquivos);
+            long agora = System.currentTimeMillis();
+            arquivos.removeIf(f -> {
+                if (agora - f.lastModified() >= VALIDADE_MS) {
+                    f.delete();
+                    return true;
+                }
+                return false;
+            });
+            if (arquivos.size() > TETO_ARQUIVOS) {
+                arquivos.sort((a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+                for (int i = 0; i < arquivos.size() - TETO_ARQUIVOS; i++) {
+                    arquivos.get(i).delete();
+                }
+            }
+        } catch (Exception ignorado) { }
+    }
+
+    private static void coletar(File dir, java.util.List<File> saida) {
+        File[] filhos = dir.listFiles();
+        if (filhos == null) return;
+        for (File f : filhos) {
+            if (f.isDirectory()) coletar(f, saida);
+            else if (f.getName().endsWith(".png")) saida.add(f);
+        }
     }
 }

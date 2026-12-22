@@ -18,8 +18,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * Ajustes (v0.10): preferências de rota estilo Waze, chave gratuita
- * TomTom opcional, carro genérico (consumo/tanque editáveis, sem
+ * Ajustes (v0.10): preferências de rota estilo Waze, carro genérico
+ * (consumo/tanque editáveis, sem
  * amarrar a modelo), foto do painel com confirmação manual e favoritos.
  * v0.10: só preferências e carro — nada da rota atual aqui (isso é
  * função do Plano), sem repetir informação de outra aba.
@@ -32,7 +32,6 @@ public class CarroActivity extends Activity {
     TextView nivelTxt, casaTxt, trabalhoTxt;
     Switch naoRecalcular, evitarTerra, evitarPedagio, evitarBalsa,
         preferirViaPrincipal;
-    EditText tomtomKey;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -64,17 +63,11 @@ public class CarroActivity extends Activity {
             prefs.getBoolean("naoRecalcular", true));
         coluna.addView(espaco(16));
 
-        coluna.addView(Ui.txt(this, "TomTom (opcional)", 20, true, Ui.TEXTO));
+        coluna.addView(Ui.txt(this, "Mapa e rotas: TomTom", 20, true, Ui.TEXTO));
         coluna.addView(Ui.txt(this,
-            "Chave gratuita da sua conta TomTom. Sem chave, o app usa o mapa aberto.",
+            "Busca, rota e mapa vêm da TomTom pelo servidor do ParadaCerta. "
+                + "Você não precisa de chave nem de conta nenhuma.",
             14, false, Ui.MUTED));
-        coluna.addView(espaco(8));
-        tomtomKey = campo(prefs.getString("tomtomKey", ""));
-        tomtomKey.setHint("Chave TomTom");
-        tomtomKey.setSingleLine(true);
-        tomtomKey.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-            | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        coluna.addView(tomtomKey);
         coluna.addView(espaco(16));
 
         coluna.addView(Ui.txt(this, "Carro", 20, true, Ui.TEXTO));
@@ -164,7 +157,6 @@ public class CarroActivity extends Activity {
         }
         if (consumo != null) consumo.setText(prefs.getString("consumo", "12"));
         if (tanque != null) tanque.setText(prefs.getString("tanque", "44"));
-        if (tomtomKey != null) tomtomKey.setText(prefs.getString("tomtomKey", ""));
     }
 
     TextView botaoFavorito(LinearLayout coluna, String qual, String rotulo) {
@@ -272,7 +264,6 @@ public class CarroActivity extends Activity {
             .putBoolean("evitarPedagio", evitarPedagio.isChecked())
             .putBoolean("evitarBalsa", evitarBalsa.isChecked())
             .putBoolean("preferirViaPrincipal", preferirViaPrincipal.isChecked())
-            .putString("tomtomKey", tomtomKey.getText().toString().trim())
             .apply();
     }
 
