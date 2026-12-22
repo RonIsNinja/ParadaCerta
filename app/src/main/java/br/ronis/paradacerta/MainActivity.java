@@ -30,18 +30,19 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Tela do MAPA (v0.10) — rotas alternativas para escolher antes de
- * iniciar, com tempo, distância, via e avisos (terra/areia, pedágio,
- * balsa); recomendada primeiro, sem atalho por areia. v0.10: mapa
- * manda — na tela só destino, tempo/distância/chegada, instrução em
- * viagem e iniciar/seguir. Resumo, paradas e tanque moram no Plano e
- * nos Ajustes; posto próximo vira toast. A sinalização da rua vale
- * acima de qualquer instrução do app.
+ * Tela do MAPA (v0.11) — barra de rota reta no topo com Partida
+ * (padrão: minha posição) e Destino, os dois visíveis e tocáveis,
+ * inverter, limpar destino e usar posição atual. Rotas alternativas
+ * para escolher antes de iniciar, recomendada primeiro, sem atalho
+ * por areia. No resto o mapa manda: tempo/distância/chegada,
+ * instrução em viagem e iniciar/seguir. Resumo, paradas e tanque
+ * moram no Plano e nos Ajustes; posto próximo vira toast. A
+ * sinalização da rua vale acima de qualquer instrução do app.
  */
 public class MainActivity extends Activity {
 
     MapaView mapa;
-    TextView destinoTxt, setaTxt, instrucaoTxt, detalheTxt;
+    TextView partidaTxt, destinoTxt, setaTxt, instrucaoTxt, detalheTxt;
     TextView resumoTxt;
     double velocidadeKmh = 0;
     Rede.Posto postoCache = null;
@@ -61,6 +62,7 @@ public class MainActivity extends Activity {
     long inicioViagem = 0;
     boolean viajando = false;
     boolean calculando = false;
+    boolean aguardandoGpsParaCalcular = false;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -74,51 +76,52 @@ public class MainActivity extends Activity {
         mapa.setOuvinte((seguindo, visaoGeral) -> atualizarCamera());
         mapa.setRota(Plano.rotaAtual(this));
 
-        // ---- barra de destino (topo) ----
+        // ---- barra de rota (topo): Partida e Destino, retos e tocáveis ----
         LinearLayout barra = new LinearLayout(this);
         topoView = barra;
-        barra.setOrientation(LinearLayout.HORIZONTAL);
+        barra.setOrientation(LinearLayout.VERTICAL);
         barra.setBackground(Ui.cartao(this));
         barra.setElevation(Ui.dp(this, 8));
-        barra.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        barra.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
         FrameLayout.LayoutParams lpBarra = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         lpBarra.setMargins(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), 0);
         lpBarra.gravity = Gravity.TOP;
         barra.setLayoutParams(lpBarra);
 
-        LinearLayout colunaLugares = new LinearLayout(this);
-        colunaLugares.setOrientation(LinearLayout.VERTICAL);
-        colunaLugares.setLayoutParams(new LinearLayout.LayoutParams(
-            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        // Partida (padrão: minha posição) + botão de usar a posição atual
+        LinearLayout linhaPartida = linhaCampo("📍", "PARTIDA");
+        partidaTxt = (TextView) ((LinearLayout) linhaPartida.getChildAt(1)).getChildAt(1);
+        Button btnPosicao = botaoAcaoBarra("◎", "Usar minha posição atual como partida");
+        btnPosicao.setOnClickListener(v -> usarPosicaoAtual());
+        linhaPartida.addView(btnPosicao);
+        linhaPartida.setOnClickListener(v -> abrirBusca("origem"));
+        barra.addView(linhaPartida);
 
-        destinoTxt = Ui.txt(this, "", 19, true, Ui.TEXTO);
-        destinoTxt.setPadding(Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10));
-        destinoTxt.setMinHeight(Ui.dp(this, 52));
-        destinoTxt.setMaxLines(1);
-        destinoTxt.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        destinoTxt.setOnClickListener(v -> abrirBusca("destino"));
-        colunaLugares.addView(destinoTxt);
-        barra.addView(colunaLugares);
-
-        LinearLayout colunaBotoes = new LinearLayout(this);
-        colunaBotoes.setOrientation(LinearLayout.VERTICAL);
-        colunaBotoes.setGravity(Gravity.CENTER);
-        Button btnInverter = Ui.botao(this, "⇅", Ui.CINZA_FUNDO, Ui.TEXTO, 22);
-        btnInverter.setContentDescription("Inverter origem e destino");
-        btnInverter.setMinWidth(Ui.dp(this, 56));
+        // Divisor com o botão de inverter alinhado à direita
+        LinearLayout linhaDivisor = new LinearLayout(this);
+        linhaDivisor.setOrientation(LinearLayout.HORIZONTAL);
+        linhaDivisor.setGravity(Gravity.CENTER_VERTICAL);
+        View divisor = new View(this);
+        divisor.setBackgroundColor(Ui.CINZA_FUNDO);
+        LinearLayout.LayoutParams lpDivisor = new LinearLayout.LayoutParams(
+            0, Ui.dp(this, 1), 1f);
+        lpDivisor.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
+        divisor.setLayoutParams(lpDivisor);
+        linhaDivisor.addView(divisor);
+        Button btnInverter = botaoAcaoBarra("⇅", "Inverter partida e destino");
         btnInverter.setOnClickListener(v -> inverter());
-        Button btnLimpar = Ui.botao(this, "✕", Ui.CINZA_FUNDO, Ui.TEXTO, 20);
-        btnLimpar.setContentDescription("Limpar a rota");
-        btnLimpar.setMinWidth(Ui.dp(this, 56));
-        LinearLayout.LayoutParams lpLimpar = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lpLimpar.setMargins(0, Ui.dp(this, 8), 0, 0);
-        btnLimpar.setLayoutParams(lpLimpar);
-        btnLimpar.setOnClickListener(v -> confirmarLimpar());
-        colunaBotoes.addView(btnInverter);
-        colunaBotoes.addView(btnLimpar);
-        barra.addView(colunaBotoes);
+        linhaDivisor.addView(btnInverter);
+        barra.addView(linhaDivisor);
+
+        // Destino + botão de limpar só o destino
+        LinearLayout linhaDestino = linhaCampo("🏁", "DESTINO");
+        destinoTxt = (TextView) ((LinearLayout) linhaDestino.getChildAt(1)).getChildAt(1);
+        Button btnLimpar = botaoAcaoBarra("✕", "Limpar destino");
+        btnLimpar.setOnClickListener(v -> limparDestino());
+        linhaDestino.addView(btnLimpar);
+        linhaDestino.setOnClickListener(v -> abrirBusca("destino"));
+        barra.addView(linhaDestino);
         root.addView(barra);
 
         // ---- instrução de curva: só com a viagem ativa ----
@@ -129,7 +132,7 @@ public class MainActivity extends Activity {
         cartaoInstrucao.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
         FrameLayout.LayoutParams lpInst = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        lpInst.setMargins(Ui.dp(this, 12), Ui.dp(this, 84), Ui.dp(this, 12), 0);
+        lpInst.setMargins(Ui.dp(this, 12), Ui.dp(this, 196), Ui.dp(this, 12), 0);
         lpInst.gravity = Gravity.TOP;
         cartaoInstrucao.setLayoutParams(lpInst);
         cartaoInstrucao.setVisibility(View.GONE);
@@ -153,7 +156,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams lpRetomar = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         lpRetomar.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        lpRetomar.setMargins(0, Ui.dp(this, 84), 0, 0);
+        lpRetomar.setMargins(0, Ui.dp(this, 196), 0, 0);
         btnRetomar.setLayoutParams(lpRetomar);
         btnRetomar.setElevation(Ui.dp(this, 8));
         btnRetomar.setVisibility(View.GONE);
@@ -298,6 +301,109 @@ public class MainActivity extends Activity {
             intent.putExtra("gpsLon", mapa.gpsLon());
         }
         startActivity(intent);
+    }
+
+    /** Linha reta de campo da barra: ícone + rótulo/valor, tocável inteira. */
+    LinearLayout linhaCampo(String icone, String rotulo) {
+        LinearLayout linha = new LinearLayout(this);
+        linha.setOrientation(LinearLayout.HORIZONTAL);
+        linha.setGravity(Gravity.CENTER_VERTICAL);
+        linha.setBackground(Ui.fundoArredondado(Ui.CINZA_FUNDO, 14, this));
+        linha.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+        linha.setMinimumHeight(Ui.dp(this, 56));
+        linha.setClickable(true);
+        linha.setFocusable(true);
+        linha.setContentDescription(rotulo.equals("PARTIDA")
+            ? "Partida. Toque para buscar de onde você sai."
+            : "Destino. Toque para buscar para onde você vai.");
+        TextView iconeTxt = Ui.txt(this, icone, 20, true, Ui.TEXTO);
+        iconeTxt.setGravity(Gravity.CENTER);
+        iconeTxt.setMinWidth(Ui.dp(this, 34));
+        linha.addView(iconeTxt);
+        LinearLayout coluna = new LinearLayout(this);
+        coluna.setOrientation(LinearLayout.VERTICAL);
+        coluna.setLayoutParams(new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        coluna.addView(Ui.txt(this, rotulo, 12, true, Ui.MUTED));
+        TextView valor = Ui.txt(this, "", 18, true, Ui.TEXTO);
+        valor.setMaxLines(1);
+        valor.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        coluna.addView(valor);
+        linha.addView(coluna);
+        return linha;
+    }
+
+    /** Botão quadrado e alinhado das ações da barra de rota. */
+    Button botaoAcaoBarra(String simbolo, String descricao) {
+        Button btn = Ui.botao(this, simbolo, Color.WHITE, Ui.TEXTO, 20);
+        btn.setContentDescription(descricao);
+        btn.setPadding(0, 0, 0, 0);
+        btn.setMinHeight(Ui.dp(this, 44));
+        btn.setLayoutParams(new LinearLayout.LayoutParams(
+            Ui.dp(this, 48), Ui.dp(this, 44)));
+        return btn;
+    }
+
+    /** Partida = posição atual do GPS; recalcula se já há destino. */
+    void usarPosicaoAtual() {
+        prefs.edit()
+            .putString("selOrigemNome", "Minha posição")
+            .putString("selOrigemEndereco", "")
+            .putBoolean("selOrigemEhPosicao", true)
+            .apply();
+        Object[] lugares = lugaresVigentes();
+        boolean temDestino = lugares[3] != null
+            && !((String) lugares[3]).isEmpty();
+        if (mapa.gpsLat() == null) {
+            aguardandoGpsParaCalcular = temDestino;
+            Toast.makeText(this,
+                "Partida: minha posição. Aguardando o GPS localizar…",
+                Toast.LENGTH_LONG).show();
+            atualizarInfo();
+            return;
+        }
+        Toast.makeText(this, "Partida: minha posição atual.",
+            Toast.LENGTH_SHORT).show();
+        if (temDestino) recalcularRota();
+        else atualizarInfo();
+    }
+
+    /** Limpa só o destino (e a rota dele); a partida fica como está. */
+    void limparDestino() {
+        Plano.RotaAtual rota = Plano.rotaAtual(this);
+        Object[] lugares = lugaresVigentes();
+        boolean temDestino = lugares[3] != null
+            && !((String) lugares[3]).isEmpty();
+        if (!temDestino && rota.vazia()) {
+            Toast.makeText(this, "Nenhum destino para limpar.",
+                Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // preserva a partida vigente antes de apagar a rota
+        SharedPreferences.Editor ed = prefs.edit();
+        if (prefs.getString("selOrigemNome", null) == null && !rota.vazia()) {
+            ed.putString("selOrigemNome", rota.origemNome)
+              .putString("selOrigemEndereco", rota.origemEndereco)
+              .putString("selOrigemLat", String.valueOf(rota.origemLat))
+              .putString("selOrigemLon", String.valueOf(rota.origemLon))
+              .putBoolean("selOrigemEhPosicao",
+                  rota.origemNome.equals("Minha posição"));
+        }
+        ed.remove("selDestinoNome").remove("selDestinoEndereco")
+          .remove("selDestinoLat").remove("selDestinoLon")
+          .putBoolean("selecaoPendente", false).apply();
+        viajando = false;
+        aguardandoGpsParaCalcular = false;
+        alternativasCache.clear();
+        cartaoInstrucao.setVisibility(View.GONE);
+        btnPip.setVisibility(View.GONE);
+        btnViagem.setText("▶️ Iniciar");
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        Plano.limparRota(this);
+        mapa.setRota(Plano.rotaAtual(this));
+        atualizarInfo();
+        Toast.makeText(this, "Destino limpo. Toque em Destino para escolher outro.",
+            Toast.LENGTH_SHORT).show();
     }
 
     /**
@@ -474,6 +580,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (oLat == 0 && oLon == 0) {
+            aguardandoGpsParaCalcular = true;
             Toast.makeText(this,
                 "Ainda sem sua posição do GPS. Aguarde localizar ou busque a saída.",
                 Toast.LENGTH_LONG).show();
@@ -637,40 +744,24 @@ public class MainActivity extends Activity {
                 Toast.LENGTH_SHORT).show();
             return;
         }
+        if (((Double) lugares[1]) == 0 && ((Double) lugares[2]) == 0) {
+            Toast.makeText(this,
+                "Ainda sem sua posição do GPS para inverter. Aguarde localizar.",
+                Toast.LENGTH_LONG).show();
+            return;
+        }
         prefs.edit()
             .putString("selOrigemNome", dNome)
             .putString("selOrigemEndereco", (String) lugares[7])
             .putString("selOrigemLat", String.valueOf(lugares[4]))
             .putString("selOrigemLon", String.valueOf(lugares[5]))
             .putBoolean("selOrigemEhPosicao", false)
-            .putString("selDestinoNome",
-                oNome.equals("Minha posição") && !rota.vazia() ? rota.origemNome : oNome)
+            .putString("selDestinoNome", oNome)
             .putString("selDestinoEndereco", (String) lugares[6])
             .putString("selDestinoLat", String.valueOf(lugares[1]))
             .putString("selDestinoLon", String.valueOf(lugares[2]))
             .apply();
         recalcularRota();
-    }
-
-    void confirmarLimpar() {
-        if (Plano.rotaAtual(this).vazia()) return;
-        new AlertDialog.Builder(this)
-            .setTitle("Limpar a rota?")
-            .setMessage("O mapa fica sem rota até você buscar outro destino. "
-                + "Suas configurações do carro não mudam.")
-            .setPositiveButton("Limpar", (d, w) -> {
-                viajando = false;
-                cartaoInstrucao.setVisibility(View.GONE);
-                btnViagem.setText("▶️ Iniciar");
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                Plano.limparRota(this);
-                prefs.edit().remove("selDestinoNome")
-                    .remove("selDestinoEndereco").apply();
-                mapa.setRota(Plano.rotaAtual(this));
-                atualizarInfo();
-            })
-            .setNegativeButton("Manter rota", null)
-            .show();
     }
 
     void seguirPosicao() {
@@ -694,9 +785,10 @@ public class MainActivity extends Activity {
     void atualizarInfo() {
         Plano.RotaAtual rota = Plano.rotaAtual(this);
         Object[] lugares = lugaresVigentes();
-        destinoTxt.setText(rota.vazia() && (lugares[3] == null || ((String) lugares[3]).isEmpty())
-            ? "🔎 Para onde você vai?"
-            : "🏁 " + lugares[3]);
+        partidaTxt.setText((String) lugares[0]);
+        destinoTxt.setText(lugares[3] == null || ((String) lugares[3]).isEmpty()
+            ? "Para onde?"
+            : (String) lugares[3]);
 
         if (calculando) return;
 
@@ -887,7 +979,12 @@ public class MainActivity extends Activity {
                     Float rumo = (loc.hasBearing() && loc.hasSpeed() && loc.getSpeed() > 1.5f)
                         ? loc.getBearing() : null;
                     mapa.definirGps(loc.getLatitude(), loc.getLongitude(), loc.getAccuracy(), rumo);
-                    if (viajando) atualizarInfo();
+                    if (aguardandoGpsParaCalcular) {
+                        aguardandoGpsParaCalcular = false;
+                        recalcularRota();
+                    } else if (viajando) {
+                        atualizarInfo();
+                    }
                 }
                 @Override public void onProviderEnabled(String p) {}
                 @Override public void onProviderDisabled(String p) {

@@ -1,4 +1,4 @@
-# ParadaCerta v0.10 — mapa limpo, cada aba com sua função
+# ParadaCerta v0.11 — partida e destino retos no topo
 
 Nascido da ida Horizonte → Novo Oriente (20/12/2026): o Waze travou,
 recalculou sozinho e não sugeriu parada. O ParadaCerta faz o contrário:
@@ -11,6 +11,24 @@ Uber tanto com o nome de PACE, que são as siglas, quanto com o nome
 planta automotiva do Ceará"*. O nome novo ainda não consta no
 OpenStreetMap (só a Produção Troller, no mesmo polo) — então o app
 ganhou uma base local de lugares conhecidos.
+
+## O que mudou na v0.11
+
+**Feedback do Ronis no teste da v0.10:** a parte de colocar o destino
+ficou torta, ele não conseguia colocar o destino e só aparecia o
+destino, sem o local de partida.
+
+- **📍 Partida e 🏁 Destino visíveis e tocáveis** numa barra reta no
+  topo do Mapa. Partida padrão: **Minha posição**. Tocar em qualquer
+  campo abre a busca de endereço/lugar; escolher o resultado calcula
+  a rota. Se o GPS ainda não localizou, o app espera a posição e
+  calcula sozinho quando ela chega.
+- **◎** usa a posição atual como partida, **⇅** inverte partida e
+  destino (recalculando) e **✕** limpa só o destino, mantendo a
+  partida. Botões quadrados e alinhados, nada empilhado torto.
+- O resto continua limpo como na v0.10: tempo/distância/chegada,
+  instrução só em viagem, Iniciar/Rotas/seguir; Plano dono do
+  resumo/paradas e Ajustes só preferências/carro.
 
 ## O que mudou na v0.10
 
@@ -227,8 +245,8 @@ achou *"planta automotiva do Ceará"*.
 
 ## As telas
 - **🗺️ Mapa** — tela cheia, zoom de rua seguindo o GPS, seta no rumo,
-  destino numa linha, instrução com rua só em viagem ativa e
-  tempo/distância/chegada. Nada mais sobrepondo o mapa.
+  barra reta de Partida/Destino no topo, instrução com rua só em
+  viagem ativa e tempo/distância/chegada.
 - **🧭 Plano** — resumo (distância, tempo, chegada estimada, litros,
   autonomia, bom momento de abastecer); em viagem longa, paradas reais
   a cada ~2h; em viagem curta, aviso de navegação direta. Baixar
@@ -238,10 +256,10 @@ achou *"planta automotiva do Ceará"*.
   atualização e foto do painel. Sem resumo da rota.
 
 ## Como instalar no Motorola
-1. Baixe `ParadaCerta-v0.10-debug.apk`. Instala por cima da v0.9.
+1. Baixe `ParadaCerta-v11.apk`. Instala por cima da v0.10.
 2. Toque no arquivo; se o Android avisar fonte desconhecida:
    **Configurações → Permitir desta fonte** e volte. Toque em **Instalar**.
-3. Aceite a localização. Toque em **"Para onde você vai?"** e busque um
+3. Aceite a localização. Toque em **Destino** e busque um
    endereço perto, ex.: um lugar a ~11 km. A rota aparece com tempo,
    distância e chegada estimada, **sem parada sugerida**.
 4. Nos **Ajustes**, defina Casa, Trabalho e o nível do tanque; com
@@ -296,5 +314,5 @@ Desktop Head Unit.
   (Nominatim/Overpass), rota do OSRM público, atribuição © OpenStreetMap.
 - Build manual sem Gradle: `../app/build.sh` (aapt2 + javac + d8 +
   zipalign + apksigner), JDK 17 e Android SDK 34 em `../tools/`.
-- Pacote `br.ronis.paradacerta`, versão 0.10 (versionCode 10),
+- Pacote `br.ronis.paradacerta`, versão 0.11 (versionCode 11),
   minSdk 26, targetSdk 34. Permissões: internet e localização.

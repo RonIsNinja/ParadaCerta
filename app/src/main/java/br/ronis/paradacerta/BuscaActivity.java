@@ -275,6 +275,12 @@ public class BuscaActivity extends Activity {
         }
         if (campo.equals("destino")) {
             Plano.guardarRecente(prefs, nome, endereco, lat, lon);
+            // partida padrão: minha posição, se ninguém escolheu outra
+            if (prefs.getString("selOrigemNome", null) == null) {
+                ed.putString("selOrigemNome", "Minha posição")
+                  .putString("selOrigemEndereco", "")
+                  .putBoolean("selOrigemEhPosicao", true);
+            }
             ed.putString("selDestinoNome", nome)
               .putString("selDestinoEndereco", endereco)
               .putString("selDestinoLat", String.valueOf(lat))
