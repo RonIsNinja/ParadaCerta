@@ -1,0 +1,21 @@
+# Build e ferramentas locais
+app/build/
+tools/
+files/
+*.apk
+*.idsig
+*.keystore
+
+# Estado interno do workspace
+GOAL.md
+briefs/
+crons/
+hidden_files/
+references/
+
+# Segredos e configuração local
+.env
+.env.*
+*.pem
+*.key
+local.properties

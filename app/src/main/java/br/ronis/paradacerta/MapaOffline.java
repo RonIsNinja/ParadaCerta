@@ -1,0 +1,113 @@
+package br.ronis.paradacerta;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Tiles OpenStreetMap: arquivo em disco, download e pacote offline da rota. */
+final class MapaOffline {
+
+    interface Progresso {
+        void progresso(int feitos, int total);
+        void terminou(int baixados, int total);
+    }
+
+    private MapaOffline() {}
+
+    static File arquivoTile(Context ctx, int z, int x, int y) {
+        return new File(ctx.getFilesDir(),
+            String.format(Locale.US, "tiles/%d/%d/%d.png", z, x, y));
+    }
+
+    static boolean baixarTile(Context ctx, int z, int x, int y) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(String.format(Locale.US,
+                "https://tile.openstreetmap.org/%d/%d/%d.png", z, x, y));
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setRequestProperty("User-Agent", "ParadaCerta/0.4 (Android; app pessoal de viagem longa)");
+            if (conn.getResponseCode() != 200) return false;
+            File f = arquivoTile(ctx, z, x, y);
+            f.getParentFile().mkdirs();
+            try (InputStream in = conn.getInputStream();
+                 FileOutputStream out = new FileOutputStream(f)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            return f.length() > 0;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static double extensaoKm(double[][] pontos) {
+        double minLat = 90, maxLat = -90, minLon = 180, maxLon = -180;
+        for (double[] p : pontos) {
+            minLat = Math.min(minLat, p[0]); maxLat = Math.max(maxLat, p[0]);
+            minLon = Math.min(minLon, p[1]); maxLon = Math.max(maxLon, p[1]);
+        }
+        return Plano.haversineKm(minLat, minLon, maxLat, maxLon);
+    }
+
+    /**
+     * Baixa os tiles ao longo da rota nos zooms de visão geral (8 a 11,
+     * até 13 em rota curta).
+     * O zoom de rua (16-17) carrega online e fica em cache conforme você
+     * passa/previsualiza — baixar a rota inteira em zoom de rua seriam
+     * milhares de tiles, contra a política de uso do OpenStreetMap.
+     */
+    static void baixarMapaDaRota(Context ctx, double[][] pontos, Progresso cb) {
+        ExecutorService rede = Executors.newFixedThreadPool(4);
+        Handler ui = new Handler(Looper.getMainLooper());
+        rede.execute(() -> {
+            Set<String> alvos = new HashSet<>();
+            int zMax = pontos.length > 0 && extensaoKm(pontos) < 120 ? 13 : 11;
+            for (int z = 8; z <= zMax; z++) {
+                int maxTile = (int) Math.pow(2, z);
+                for (double[] p : pontos) {
+                    double mundo = 256.0 * Math.pow(2, z);
+                    int tx = (int) Math.floor((p[1] + 180) / 360.0 * mundo / 256);
+                    double s = Math.sin(Math.toRadians(p[0]));
+                    int ty = (int) Math.floor(
+                        (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * mundo / 256);
+                    for (int dx = -1; dx <= 1; dx++)
+                        for (int dy = -1; dy <= 1; dy++) {
+                            int xx = tx + dx, yy = ty + dy;
+                            if (xx >= 0 && xx < maxTile && yy >= 0 && yy < maxTile)
+                                alvos.add(z + "/" + xx + "/" + yy);
+                        }
+                }
+            }
+            int total = alvos.size(), feitos = 0, baixados = 0;
+            for (String chave : alvos) {
+                String[] partes = chave.split("/");
+                int z = Integer.parseInt(partes[0]);
+                int x = Integer.parseInt(partes[1]);
+                int y = Integer.parseInt(partes[2]);
+                if (arquivoTile(ctx, z, x, y).exists() || baixarTile(ctx, z, x, y)) baixados++;
+                feitos++;
+                final int f = feitos;
+                if (f % 10 == 0 || f == total) ui.post(() -> cb.progresso(f, total));
+            }
+            final int b = baixados;
+            ui.post(() -> cb.terminou(b, total));
+            rede.shutdown();
+        });
+    }
+}
