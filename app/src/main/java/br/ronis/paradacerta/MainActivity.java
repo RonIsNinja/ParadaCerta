@@ -30,19 +30,19 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Tela do MAPA (v0.9) — rotas alternativas para escolher antes de
+ * Tela do MAPA (v0.10) — rotas alternativas para escolher antes de
  * iniciar, com tempo, distância, via e avisos (terra/areia, pedágio,
- * balsa); recomendada primeiro, sem atalho por areia. Informação
- * passageira vira toast; preso na tela só o essencial para dirigir e
- * aviso de segurança da rota escolhida. A sinalização da rua vale
+ * balsa); recomendada primeiro, sem atalho por areia. v0.10: mapa
+ * manda — na tela só destino, tempo/distância/chegada, instrução em
+ * viagem e iniciar/seguir. Resumo, paradas e tanque moram no Plano e
+ * nos Ajustes; posto próximo vira toast. A sinalização da rua vale
  * acima de qualquer instrução do app.
  */
 public class MainActivity extends Activity {
 
     MapaView mapa;
-    TextView origemTxt, destinoTxt, setaTxt, instrucaoTxt, detalheTxt;
-    TextView resumoTxt, avisoTxt, tanqueTxt, postoTxt;
-    LinearLayout linhaFavoritos;
+    TextView destinoTxt, setaTxt, instrucaoTxt, detalheTxt;
+    TextView resumoTxt;
     double velocidadeKmh = 0;
     Rede.Posto postoCache = null;
     String postoChave = "";
@@ -76,6 +76,7 @@ public class MainActivity extends Activity {
 
         // ---- barra de destino (topo) ----
         LinearLayout barra = new LinearLayout(this);
+        topoView = barra;
         barra.setOrientation(LinearLayout.HORIZONTAL);
         barra.setBackground(Ui.cartao(this));
         barra.setElevation(Ui.dp(this, 8));
@@ -91,15 +92,12 @@ public class MainActivity extends Activity {
         colunaLugares.setLayoutParams(new LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        origemTxt = Ui.txt(this, "", 16, false, Ui.TEXTO);
-        origemTxt.setPadding(Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 6));
-        origemTxt.setMinHeight(Ui.dp(this, 48));
-        origemTxt.setOnClickListener(v -> abrirBusca("origem"));
         destinoTxt = Ui.txt(this, "", 19, true, Ui.TEXTO);
-        destinoTxt.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 10));
+        destinoTxt.setPadding(Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10));
         destinoTxt.setMinHeight(Ui.dp(this, 52));
+        destinoTxt.setMaxLines(1);
+        destinoTxt.setEllipsize(android.text.TextUtils.TruncateAt.END);
         destinoTxt.setOnClickListener(v -> abrirBusca("destino"));
-        colunaLugares.addView(origemTxt);
         colunaLugares.addView(destinoTxt);
         barra.addView(colunaLugares);
 
@@ -131,7 +129,7 @@ public class MainActivity extends Activity {
         cartaoInstrucao.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
         FrameLayout.LayoutParams lpInst = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        lpInst.setMargins(Ui.dp(this, 12), Ui.dp(this, 132), Ui.dp(this, 12), 0);
+        lpInst.setMargins(Ui.dp(this, 12), Ui.dp(this, 84), Ui.dp(this, 12), 0);
         lpInst.gravity = Gravity.TOP;
         cartaoInstrucao.setLayoutParams(lpInst);
         cartaoInstrucao.setVisibility(View.GONE);
@@ -155,7 +153,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams lpRetomar = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         lpRetomar.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        lpRetomar.setMargins(0, Ui.dp(this, 140), 0, 0);
+        lpRetomar.setMargins(0, Ui.dp(this, 84), 0, 0);
         btnRetomar.setLayoutParams(lpRetomar);
         btnRetomar.setElevation(Ui.dp(this, 8));
         btnRetomar.setVisibility(View.GONE);
@@ -171,12 +169,6 @@ public class MainActivity extends Activity {
         lpFlut.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
         lpFlut.setMargins(0, 0, Ui.dp(this, 12), Ui.dp(this, 40));
         flutuantes.setLayoutParams(lpFlut);
-        Button btnMais = Ui.botaoFlutuante(this, "＋");
-        btnMais.setContentDescription("Aproximar o mapa");
-        btnMais.setOnClickListener(v -> mapa.zoomMais());
-        Button btnMenos = Ui.botaoFlutuante(this, "－");
-        btnMenos.setContentDescription("Afastar o mapa");
-        btnMenos.setOnClickListener(v -> mapa.zoomMenos());
         btnSeguirFlutuante = Ui.botaoFlutuante(this, "◎");
         btnSeguirFlutuante.setContentDescription("Centralizar e seguir minha posição");
         btnSeguirFlutuante.setOnClickListener(v -> seguirPosicao());
@@ -184,8 +176,6 @@ public class MainActivity extends Activity {
         btnPip.setContentDescription("Janelinha flutuante (PiP)");
         btnPip.setVisibility(View.GONE);
         btnPip.setOnClickListener(v -> entrarPip());
-        flutuantes.addView(btnMais);
-        flutuantes.addView(btnMenos);
         flutuantes.addView(btnSeguirFlutuante);
         flutuantes.addView(btnPip);
         root.addView(flutuantes);
@@ -209,32 +199,8 @@ public class MainActivity extends Activity {
         lpCartao.setMargins(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 10));
         cartao.setLayoutParams(lpCartao);
 
-        // favoritos com um toque (só aparecem se casa/trabalho definidos)
-        linhaFavoritos = new LinearLayout(this);
-        linhaFavoritos.setOrientation(LinearLayout.HORIZONTAL);
-        linhaFavoritos.setPadding(0, 0, 0, Ui.dp(this, 8));
-        cartao.addView(linhaFavoritos);
-
         resumoTxt = Ui.txt(this, "", 22, true, Ui.TEXTO);
-        avisoTxt = Ui.txt(this, "", 15, true, Ui.PERIGO);
-        avisoTxt.setBackground(Ui.cartaoAviso(this));
-        avisoTxt.setPadding(Ui.dp(this, 12), Ui.dp(this, 10),
-            Ui.dp(this, 12), Ui.dp(this, 10));
-        avisoTxt.setVisibility(View.GONE);
         cartao.addView(resumoTxt);
-        cartao.addView(avisoTxt);
-
-        // tanque numa linha só, tocável: nível, autonomia e idade do dado
-        tanqueTxt = Ui.txt(this, "", 14, true, Ui.TEXTO);
-        tanqueTxt.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
-        tanqueTxt.setMinHeight(Ui.dp(this, 40));
-        tanqueTxt.setOnClickListener(v -> perguntarTanque(false));
-        cartao.addView(tanqueTxt);
-
-        // posto próximo: só aparece com tanque baixo/desatualizado
-        postoTxt = Ui.txt(this, "", 15, true, Ui.LARANJA);
-        postoTxt.setVisibility(View.GONE);
-        cartao.addView(postoTxt);
 
         LinearLayout linhaAcoes = new LinearLayout(this);
         linhaAcoes.setOrientation(LinearLayout.HORIZONTAL);
@@ -310,7 +276,6 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        atualizarFavoritos();
         mapa.setRota(Plano.rotaAtual(this));
         // rota antiga sem lugar real: recalcula as paradas sozinho
         Plano.recalcularParadasSePreciso(this, () -> {
@@ -333,41 +298,6 @@ public class MainActivity extends Activity {
             intent.putExtra("gpsLon", mapa.gpsLon());
         }
         startActivity(intent);
-    }
-
-    /** Chips 🏠 Casa / 💼 Trabalho: um toque e a rota calcula da posição. */
-    void atualizarFavoritos() {
-        if (linhaFavoritos == null) return;
-        linhaFavoritos.removeAllViews();
-        for (String[] fav : new String[][]{
-                {"Casa", "🏠 Casa"}, {"Trabalho", "💼 Trabalho"}}) {
-            if (!Plano.temFavorito(prefs, fav[0])) continue;
-            Button btn = Ui.botao(this, fav[1], Ui.CINZA_FUNDO, Ui.TEXTO, 16);
-            btn.setMinHeight(Ui.dp(this, 48));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(0, 0, Ui.dp(this, 8), 0);
-            btn.setLayoutParams(lp);
-            String qual = fav[0];
-            btn.setOnClickListener(v -> {
-                prefs.edit()
-                    .putString("selOrigemNome", "Minha posição")
-                    .putString("selOrigemEndereco", "")
-                    .putBoolean("selOrigemEhPosicao", true)
-                    .putString("selDestinoNome", Plano.favoritoNome(prefs, qual))
-                    .putString("selDestinoEndereco",
-                        Plano.favoritoEndereco(prefs, qual))
-                    .putString("selDestinoLat",
-                        prefs.getString("fav" + qual + "Lat", "0"))
-                    .putString("selDestinoLon",
-                        prefs.getString("fav" + qual + "Lon", "0"))
-                    .apply();
-                recalcularRota();
-            });
-            linhaFavoritos.addView(btn);
-        }
-        linhaFavoritos.setVisibility(
-            linhaFavoritos.getChildCount() > 0 ? View.VISIBLE : View.GONE);
     }
 
     /**
@@ -455,10 +385,7 @@ public class MainActivity extends Activity {
         boolean precisa = !rota.vazia()
             && (Plano.tanqueBaixo(prefs, kmRestantes)
                 || Plano.tanqueDesatualizado(prefs));
-        if (!precisa) {
-            postoTxt.setVisibility(View.GONE);
-            return;
-        }
+        if (!precisa) return;
         String chave = rota.origemNome + ">" + rota.destinoNome
             + "|" + Plano.nivelTanque(prefs) + "|" + Math.round(kmAtual);
         if (chave.equals(postoChave)) {
@@ -478,27 +405,24 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Posto próximo como toast passageiro, uma vez por rota/nível. */
     void mostrarPosto() {
         Plano.RotaAtual rota = Plano.rotaAtual(this);
         if (rota.vazia()
                 || !(Plano.tanqueBaixo(prefs, rota.distanciaKm)
                     || Plano.tanqueDesatualizado(prefs))) {
-            postoTxt.setVisibility(View.GONE);
             return;
         }
-        postoTxt.setVisibility(View.VISIBLE);
-        if (postoCache == null) {
-            postoTxt.setText("⛽ Não achei posto mapeado perto desta rota "
-                + "no OpenStreetMap — fique de olho na reserva.");
-        } else {
-            postoTxt.setText("⛽ Posto próximo: " + postoCache.nome
+        String texto = postoCache == null
+            ? "⛽ Não achei posto mapeado perto desta rota — fique de olho na reserva."
+            : "⛽ Posto próximo: " + postoCache.nome
                 + (postoCache.cidade.isEmpty() ? "" : " (" + postoCache.cidade + ")")
                 + " a " + Plano.formatarDistancia(postoCache.distanciaKm)
                 + " daqui · km " + Math.round(postoCache.kmNaRota) + " da rota"
                 + (postoCache.desvioKm > 0.05
                     ? ", desvio de " + Plano.formatarDistancia(postoCache.desvioKm)
-                    : ", na beira da estrada"));
-        }
+                    : ", na beira da estrada");
+        Toast.makeText(this, texto, Toast.LENGTH_LONG).show();
     }
 
     /** Origem/destino vigentes: seleção da busca ou rota atual. */
@@ -559,7 +483,6 @@ public class MainActivity extends Activity {
         if (calculando) return;
         calculando = true;
         resumoTxt.setText("Calculando rotas…");
-        avisoTxt.setVisibility(View.GONE);
         Rede.Preferencias pref = preferenciasRota();
         rede.execute(() -> {
             try {
@@ -771,18 +694,14 @@ public class MainActivity extends Activity {
     void atualizarInfo() {
         Plano.RotaAtual rota = Plano.rotaAtual(this);
         Object[] lugares = lugaresVigentes();
-        origemTxt.setText("📍 " + lugares[0]);
         destinoTxt.setText(rota.vazia() && (lugares[3] == null || ((String) lugares[3]).isEmpty())
             ? "🔎 Para onde você vai?"
             : "🏁 " + lugares[3]);
 
         if (calculando) return;
 
-        atualizarLinhaTanque(0);
         if (rota.vazia()) {
-            resumoTxt.setText("Sem rota ainda");
-            avisoTxt.setText("Toque em “Para onde você vai?” e busque o endereço.");
-            postoTxt.setVisibility(View.GONE);
+            resumoTxt.setText("Sem rota");
             cartaoInstrucao.setVisibility(View.GONE);
             return;
         }
@@ -796,10 +715,6 @@ public class MainActivity extends Activity {
             + " · chegada " + Plano.chegadaEstimada(horasRestantes));
 
         Plano.Ponto proxima = Plano.proximaParada(rota, viajando ? info.kmNaRota : 0);
-        // preso na tela só aviso de segurança da rota escolhida
-        avisoTxt.setText(rota.avisoRota);
-        avisoTxt.setVisibility(rota.avisoRota.isEmpty() ? View.GONE : View.VISIBLE);
-        atualizarLinhaTanque(viajando ? info.kmNaRota : 0);
         talvezBuscarPosto(rota, viajando ? info.kmNaRota : 0, kmRestantes);
 
         // instrução de curva só em viagem ativa
@@ -808,37 +723,27 @@ public class MainActivity extends Activity {
             if (info.temGps) {
                 setaTxt.setText(info.seta);
                 instrucaoTxt.setText(info.instrucao);
+                // tempo/distância/chegada já estão no cartão inferior:
+                // aqui só próxima parada e velocidade, sem repetir
                 String detalhe = proxima != null && proxima.exibivel()
-                    ? "🛑 " + proxima.nome + " · 🏁 faltam "
-                        + Plano.formatarDistancia(kmRestantes)
-                        + " · chegada " + Plano.chegadaEstimada(horasRestantes)
-                    : "🏁 faltam " + Plano.formatarDistancia(kmRestantes)
-                        + " · chegada " + Plano.chegadaEstimada(horasRestantes);
+                    ? "🛑 " + proxima.nome : "";
                 if (velocidadeKmh >= 3) {
-                    detalhe += " · " + Math.round(velocidadeKmh) + " km/h";
+                    detalhe += (detalhe.isEmpty() ? "" : " · ")
+                        + Math.round(velocidadeKmh) + " km/h";
                 }
                 if (info.metrosForaDaRota > 250) {
                     detalhe += "\n⚠️ " + Plano.formatarDistancia(info.metrosForaDaRota / 1000)
                         + " fora da rota guardada — ela não muda sozinha.";
                 }
                 detalheTxt.setText(detalhe);
+                detalheTxt.setVisibility(detalhe.isEmpty() ? View.GONE : View.VISIBLE);
             } else {
                 setaTxt.setText("📡");
                 instrucaoTxt.setText("Aguardando GPS…");
-                detalheTxt.setText("A rota está guardada e não muda sozinha.");
+                detalheTxt.setVisibility(View.GONE);
             }
         }
         atualizarCamera();
-    }
-
-    void atualizarLinhaTanque(double kmPercorrido) {
-        int nivel = Plano.nivelTanque(prefs);
-        double autonomia = Plano.autonomiaRestanteKm(prefs, kmPercorrido);
-        boolean velho = Plano.tanqueDesatualizado(prefs);
-        tanqueTxt.setText("⛽ Tanque " + nivel + "% · autonomia ~"
-            + Math.round(autonomia) + " km · " + Plano.idadeNivel(prefs)
-            + (velho ? " ⚠️ toque para atualizar" : " · toque para atualizar"));
-        tanqueTxt.setTextColor(velho || nivel <= 25 ? Ui.LARANJA : Ui.TEXTO);
     }
 
     void alternarViagem() {
@@ -906,6 +811,7 @@ public class MainActivity extends Activity {
             talvezPerguntarTanqueEIniciar();
         } else {
             viajando = false;
+            btnPip.setVisibility(View.GONE);
             btnViagem.setText("▶️ Iniciar");
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             Toast.makeText(this, "Viagem encerrada. Bom descanso! 🏠", Toast.LENGTH_LONG).show();
@@ -928,6 +834,7 @@ public class MainActivity extends Activity {
         chegadaAvisada = false;
         inicioViagem = System.currentTimeMillis();
         btnViagem.setText("🏁 Encerrar");
+        btnPip.setVisibility(View.VISIBLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         seguirPosicao();
         tick();

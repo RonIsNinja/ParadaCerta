@@ -95,7 +95,7 @@ final class Rede {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(timeoutLeituraMs);
             conn.setRequestProperty("User-Agent",
-                "ParadaCerta/0.9 (Android; app pessoal de navegação e viagem longa)");
+                "ParadaCerta/0.10 (Android; app pessoal de navegação e viagem longa)");
             conn.setRequestProperty("Accept-Language", "pt-BR");
             if (corpoPost != null) {
                 conn.setRequestMethod("POST");

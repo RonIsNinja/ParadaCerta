@@ -18,16 +18,18 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * Ajustes (v0.9): preferências de rota estilo Waze, chave gratuita
+ * Ajustes (v0.10): preferências de rota estilo Waze, chave gratuita
  * TomTom opcional, carro genérico (consumo/tanque editáveis, sem
  * amarrar a modelo), foto do painel com confirmação manual e favoritos.
+ * v0.10: só preferências e carro — nada da rota atual aqui (isso é
+ * função do Plano), sem repetir informação de outra aba.
  */
 public class CarroActivity extends Activity {
 
     SharedPreferences prefs;
     EditText consumo, tanque;
     SeekBar nivel;
-    TextView nivelTxt, resumoTxt, casaTxt, trabalhoTxt;
+    TextView nivelTxt, casaTxt, trabalhoTxt;
     Switch naoRecalcular, evitarTerra, evitarPedagio, evitarBalsa,
         preferirViaPrincipal;
     EditText tomtomKey;
@@ -76,17 +78,6 @@ public class CarroActivity extends Activity {
         coluna.addView(Ui.txt(this, "Carro", 20, true, Ui.TEXTO));
         coluna.addView(espaco(8));
 
-        Button escolherDestino = Ui.botao(this,
-            "🔎 Escolher origem e destino no Mapa", Ui.ESCURO, Color.WHITE, 18);
-        escolherDestino.setLayoutParams(new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        escolherDestino.setOnClickListener(v -> {
-            Intent intent = new Intent(this, MainActivity.class);
-            intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-            startActivity(intent);
-        });
-        coluna.addView(escolherDestino);
-        coluna.addView(espaco(16));
 
         // favoritos rápidos: casa e trabalho, usados na busca com 1 toque
         coluna.addView(Ui.txt(this, "⭐ Favoritos", 18, true, Ui.TEXTO));
@@ -145,19 +136,8 @@ public class CarroActivity extends Activity {
         salvar.setOnClickListener(v -> {
             salvarPrefs();
             Toast.makeText(this, "Configurações salvas ✅", Toast.LENGTH_SHORT).show();
-            Intent intent = new Intent(this, ParadasActivity.class);
-            intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-            startActivity(intent);
         });
         coluna.addView(salvar);
-        coluna.addView(espaco(16));
-
-        coluna.addView(Ui.txt(this, "Rota atual", 18, true, Ui.TEXTO));
-        resumoTxt = Ui.txt(this, "", 17, false, Ui.TEXTO);
-        resumoTxt.setBackground(Ui.cartao(this));
-        resumoTxt.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
-        coluna.addView(resumoTxt);
-        atualizarResumo();
 
         root.addView(scroll);
 
@@ -231,7 +211,6 @@ public class CarroActivity extends Activity {
                 Plano.definirNivel(prefs, valores[qual]);
                 nivel.setProgress(valores[qual]);
                 atualizaNivel();
-                atualizarResumo();
                 Toast.makeText(this, "Tanque atualizado: " + valores[qual] + "%",
                     Toast.LENGTH_SHORT).show();
             })
@@ -275,11 +254,6 @@ public class CarroActivity extends Activity {
             .putBoolean("preferirViaPrincipal", preferirViaPrincipal.isChecked())
             .putString("tomtomKey", tomtomKey.getText().toString().trim())
             .apply();
-        atualizarResumo();
-    }
-
-    void atualizarResumo() {
-        if (resumoTxt != null) resumoTxt.setText(Plano.resumo(this));
     }
 
     void atualizaNivel() {

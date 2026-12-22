@@ -1,4 +1,4 @@
-# ParadaCerta v0.9 — nunca mais areia, rotas para escolher, TomTom opcional
+# ParadaCerta v0.10 — mapa limpo, cada aba com sua função
 
 Nascido da ida Horizonte → Novo Oriente (20/12/2026): o Waze travou,
 recalculou sozinho e não sugeriu parada. O ParadaCerta faz o contrário:
@@ -12,7 +12,31 @@ planta automotiva do Ceará"*. O nome novo ainda não consta no
 OpenStreetMap (só a Produção Troller, no mesmo polo) — então o app
 ganhou uma base local de lugares conhecidos.
 
-## O que mudou na v0.9
+## O que mudou na v0.10
+
+**Feedback do Ronis:** informação duplicada entre as abas de rota e a
+configuração, e muita coisa sobrepondo o mapa na primeira tela.
+
+- **🗺️ Mapa só para navegar**: destino numa linha, tempo/distância/
+  chegada, próxima instrução só em viagem e Iniciar/Rotas/seguir.
+  Saíram da primeira tela: linha de origem, chips de favoritos, linha
+  do tanque, posto próximo preso, aviso da rota preso e botões de zoom
+  (pinça e toque duplo continuam). Posto próximo, quando o tanque pede,
+  vira toast passageiro; favoritos continuam na busca; tanque se edita
+  nos Ajustes e o app continua perguntando ao iniciar se estiver baixo
+  ou desatualizado.
+- **🧭 Plano é o dono do resumo**: distância, tempo, chegada, via,
+  consumo/autonomia, paradas reais em viagem longa, offline e checagem
+  online — num lugar só.
+- **⚙️ Ajustes só preferências e carro**: evitar terra/pedágio/balsa,
+  vias principais, não recalcular sozinho, favoritos, consumo, tanque,
+  nível e foto do painel. Saiu o cartão "Rota atual" e o botão de
+  escolher destino (isso é a aba Mapa).
+- Nada do que funcionava saiu: rotas alternativas, nunca atalho por
+  areia, toasts, PiP em viagem, base local PACE, endereço específico,
+  viagem curta útil, offline e não recalcular sozinho.
+
+## O que já vinha da v0.9
 
 **Feedback do Ronis que gerou a v0.9:** a rota da posição atual em
 Horizonte até a Produção Troller/PACE (5,8 km) mandava pela estrada de
@@ -203,25 +227,26 @@ achou *"planta automotiva do Ceará"*.
 
 ## As telas
 - **🗺️ Mapa** — tela cheia, zoom de rua seguindo o GPS, seta no rumo,
-  instrução com rua só em viagem ativa, tempo/distância/chegada,
-  linha do tanque e posto próximo só quando relevante.
+  destino numa linha, instrução com rua só em viagem ativa e
+  tempo/distância/chegada. Nada mais sobrepondo o mapa.
 - **🧭 Plano** — resumo (distância, tempo, chegada estimada, litros,
   autonomia, bom momento de abastecer); em viagem longa, paradas reais
   a cada ~2h; em viagem curta, aviso de navegação direta. Baixar
   rota/mapa offline e checagem online (pergunta antes de desviar).
-- **🚗 Carro** — favoritos casa/trabalho, consumo (padrão 12 km/l),
-  tanque editável, nível com data de atualização e
-  "não recalcular sozinho".
+- **⚙️ Ajustes** — preferências de rota, favoritos casa/trabalho,
+  consumo e tanque editáveis para qualquer carro, nível com data de
+  atualização e foto do painel. Sem resumo da rota.
 
 ## Como instalar no Motorola
-1. Baixe `ParadaCerta-v0.8-debug.apk` (81 KB). Instala por cima da v0.7.
+1. Baixe `ParadaCerta-v0.10-debug.apk`. Instala por cima da v0.9.
 2. Toque no arquivo; se o Android avisar fonte desconhecida:
    **Configurações → Permitir desta fonte** e volte. Toque em **Instalar**.
 3. Aceite a localização. Toque em **"Para onde você vai?"** e busque um
    endereço perto, ex.: um lugar a ~11 km. A rota aparece com tempo,
    distância e chegada estimada, **sem parada sugerida**.
-4. Na tela **Carro**, defina Casa e Trabalho. Toque na linha do tanque
-   no mapa para atualizar o nível; com nível baixo, veja o posto próximo.
+4. Nos **Ajustes**, defina Casa, Trabalho e o nível do tanque; com
+   nível baixo ou desatualizado, o app pergunta ao iniciar e avisa o
+   posto próximo por toast.
 5. **Importante:** rota longa guardada por versão antiga, com parada
    genérica, tem as paradas reais recalculadas sozinha ao abrir com
    internet — confira na aba **Plano**. Sem internet, toque em
@@ -261,7 +286,7 @@ Desktop Head Unit.
 - Fonte em `../app/src/main/java/br/ronis/paradacerta/`:
   `MainActivity.java` (mapa, tanque, posto, favoritos),
   `BuscaActivity.java` (endereço, recentes, favoritos),
-  `ParadasActivity.java` (plano), `CarroActivity.java` (carro/favoritos),
+  `ParadasActivity.java` (plano/resumo/paradas), `CarroActivity.java` (ajustes/carro/favoritos),
   `MapaView.java` (mapa OSM próprio, instrução com rua),
   `Plano.java` (rota/manobras/paradas, tanque, recentes),
   `Rede.java` (Nominatim endereço, OSRM steps, paradas e posto),
@@ -271,5 +296,5 @@ Desktop Head Unit.
   (Nominatim/Overpass), rota do OSRM público, atribuição © OpenStreetMap.
 - Build manual sem Gradle: `../app/build.sh` (aapt2 + javac + d8 +
   zipalign + apksigner), JDK 17 e Android SDK 34 em `../tools/`.
-- Pacote `br.ronis.paradacerta`, versão 0.8 (versionCode 8),
+- Pacote `br.ronis.paradacerta`, versão 0.10 (versionCode 10),
   minSdk 26, targetSdk 34. Permissões: internet e localização.
